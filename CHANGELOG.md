@@ -1,0 +1,29 @@
+# Ideal Reminder System — Changelog
+
+## 1.6.39
+Priest candle reminders start at the right levels; the
+reminder bar can no longer show one item and click
+another in combat; a Titan Panel status light was
+added (pocketwatch icon and active-reminder count,
+shown only when Titan Panel is installed).
+
+## 1.6.38
+Fix: a party member's Soulstone could read "missing"
+while they held it — one unreadable buff no longer
+hides the rest.
+
+## 1.6.37
+What's-new notes now appear in chat once per update;
+the full list lives on the About tab.
+
+## 1.6.36
+Soul Shards can trim to a cap: tick "trim" on the Soul
+Shards row, then click the bar icon to shed one excess
+shard per click.
+
+## Earlier builds
+1.6.35 and before: the reminder engine, class presets
+with learn-gates, quick-add from bags, spellbook,
+buffs and the character sheet, the cooldown watch,
+and the options panel — built and live-tested on
+WoW Forever through the 1.6.x series.

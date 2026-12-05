@@ -2581,14 +2581,16 @@ local function BuildPanel()
   -- standing depth, what the page has room for).
   MakeLabel(content.about, "What's new:", 16, -388)
   local abNew = MakeWrappedLabel(content.about,
-    "1.6.38 — Fix: a party member's Soulstone could read "
+    "1.6.39 — Priest candle reminders start at the right "
+      .. "levels; the bar can no longer show one item and "
+      .. "click another in combat; Titan Panel status "
+      .. "light added.\n"
+      .. "1.6.38 — Fix: a party member's Soulstone could read "
       .. "'missing' while they held it.\n"
       .. "1.6.37 — What's-new notes now appear in chat once per "
       .. "update; full list here.\n"
       .. "1.6.36 — Soul Shards can trim to a cap: tick 'trim' "
-      .. "on the Soul Shards row, click the bar icon.\n"
-      .. "1.6.35 — Fix: Well Fed no longer claims 'no suitable "
-      .. "food' until a /reload.",
+      .. "on the Soul Shards row, click the bar icon.",
     16, -412, INNER_W, "GameFontNormal")
   wideLabels[#wideLabels + 1] = abNew
   aboutBody[#aboutBody + 1] = abNew

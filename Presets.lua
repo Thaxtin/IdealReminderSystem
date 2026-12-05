@@ -73,17 +73,18 @@
 BRM = BRM or {}
 BRM.NAME = "IdealReminderSystem"
 BRM.TITLE = "Ideal Reminder System"
-BRM.VERSION = "1.6.38"
--- (1.6.38) The what's-new one-liner for THIS build: printed
+BRM.VERSION = "1.6.39"
+-- (1.6.39) The what's-new one-liner for THIS build: printed
 -- once in chat on the first login after an update (see
 -- BRM.CheckVersionNote in Core.lua) and mirrored at the
 -- top of the About tab's What's New list. One plain
 -- sentence, naming the change and where it lives —
 -- rewritten every build, never accumulated here (the
 -- About list carries the recent history).
-BRM.WHATSNEW = "Fixed: a party member's Soulstone could read "
-  .. "'missing' while they held it — one unreadable buff "
-  .. "no longer hides the rest."
+BRM.WHATSNEW = "Priest candle reminders now start at the "
+  .. "right levels, the reminder bar can no longer show "
+  .. "one item while clicking another in combat, and a "
+  .. "Titan Panel status light was added."
 
 BRM.Presets = {
   -- ================= Universal (every class) =================
@@ -243,16 +244,21 @@ BRM.Presets = {
     castList = { "Shadow Protection" },
     spells = { 976, 10957, 10958 } },
   { key = "pri_holycandle", class = "PRIEST", kind = "item", label = "Holy Candle",
-    -- (1.6.34) Learn-gate, same fix as the Warlock set in
-    -- 1.6.33: the Holy Candle is Prayer of Healing's reagent
-    -- (Forever: the prayer is learned at level 30 — Classic
-    -- had it at 44), so the reminder stays silent until the
-    -- spell is known instead of nagging from level 1.
-    items = { 17028 }, min = 5, requiresSpell = "Prayer of Healing" },
+    -- (1.6.39) Gate CORRECTED. The 1.6.34 gate rested on a
+    -- wrong reagent mapping: Prayer of Healing has NO reagent
+    -- at any rank. The Holy Candle's first use is Prayer of
+    -- Fortitude Rank 1 at level 48 (Forever Mastery client
+    -- data + ConquestCapped, 2026-12-04 sweep). A LEVEL gate,
+    -- not a spell-name gate: the levels are the confirmed
+    -- fact, and a level gate cannot silently die on an
+    -- unverified spell name.
+    items = { 17028 }, min = 5, level = 48 },
   { key = "pri_sacredcandle", class = "PRIEST", kind = "item", label = "Sacred Candle",
-    -- (1.6.34) Learn-gate: the Sacred Candle is Prayer of
-    -- Fortitude's reagent (Forever: learned at level 48).
-    items = { 17029 }, min = 5, requiresSpell = "Prayer of Fortitude" },
+    -- (1.6.39) Gate CORRECTED, same sweep: the Sacred
+    -- Candle's first use is Prayer of Shadow Protection at
+    -- level 56 — not Prayer of Fortitude (48), as 1.6.34
+    -- shipped it. Level gate, per the Holy Candle note.
+    items = { 17029 }, min = 5, level = 56 },
 
   -- ================= Shaman =================
   { key = "sha_shield", class = "SHAMAN", kind = "buff", label = "Elemental Shield",

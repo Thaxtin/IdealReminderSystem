@@ -2012,6 +2012,8 @@ local function Rebuild()
   -- The options panel's per-row status words read Engine.alerts;
   -- let it repaint when it is open (Fault 6).
   if BRM.OnAlertsChanged then BRM.OnAlertsChanged() end
+  -- (1.6.39) The Titan Panel status light reads the same list.
+  if BRM.RefreshTitan then BRM.RefreshTitan() end
 end
 
 -- Full refresh: re-read every slice, then rebuild. BRM.Evaluate keeps
@@ -2056,6 +2058,16 @@ local function SlotTooltip(self)
   local alert = self.alert
   if not alert then return end
   local rem = alert.rem
+  -- (1.6.39) Click-line honesty guard: castText / trimKey
+  -- describe the slot's CONFIGURED reminder. If the face on
+  -- screen is a different reminder, those lines would promise
+  -- the wrong action — suppress them and say the slot becomes
+  -- clickable after combat instead. The pairedKey combat
+  -- repaint should make this unreachable; the guard stays so
+  -- the tooltip can never lie, whatever repaints the slot.
+  local staleClick = (self.configuredKey ~= nil
+      and self.configuredKey ~= rem.key)
+    or (self.pairedKey ~= nil and self.pairedKey ~= rem.key)
   GameTooltip:SetOwner(self, "ANCHOR_TOP")
   local title = rem.label or rem.name or "Reminder"
   if alert.holder then title = title .. " — " .. alert.holder end
@@ -2152,14 +2164,14 @@ local function SlotTooltip(self)
     GameTooltip:AddLine((rem.useItemWhat or "Granting item")
       .. " not in bags", 1, 0.82, 0.4)
   end
-  if self.trimKey then
+  if self.trimKey and not staleClick then
     -- (1.6.36) The trim slot's click line: it deletes, it
     -- does not cast, and the tooltip must not pretend
     -- otherwise (trim slots never carry castText).
     GameTooltip:AddLine("Click to delete one excess Soul Shard",
       0.3, 1, 0.3)
   end
-  if self.castText then
+  if self.castText and not staleClick then
     if rem.kind == "petfeed" then
       -- (1.6.11) The click only STARTS Feed Pet — the game's
       -- own two-step; the tooltip says the whole sentence so
@@ -2170,7 +2182,7 @@ local function SlotTooltip(self)
       GameTooltip:AddLine("Click to " .. (self.castVerb or "cast") .. " "
         .. self.castText, 0.3, 1, 0.3)
     end
-  elseif self.combatDeferred and (rem.castList or rem.spells or rem.itemId
+  elseif (self.combatDeferred or staleClick) and (rem.castList or rem.spells or rem.itemId
       or rem.kind == "emergency" or rem.key == "wellfed" or rem.useItem
       or (rem.isCustom and rem.name)) then
     GameTooltip:AddLine("Becomes clickable after combat", 1, 0.82, 0.4)
@@ -2228,9 +2240,25 @@ local function MakeDisplay()
     barDragging = true
     display:StartMoving()
   end
+  local barStopDeferred = false
   local function BarDragStop()
     if not barDragging then return end
     barDragging = false
+    if InCombatLockdown() then
+      -- (1.6.39) Combat starting mid-drag made the stop call
+      -- itself a blocked action (ADDON_ACTION_BLOCKED on
+      -- Carol's rig, 2026-12-04: StopMovingOrSizing raced
+      -- PLAYER_REGEN_DISABLED). Defer the stop to combat
+      -- end; the event handler flushes it.
+      barStopDeferred = true
+      return
+    end
+    display:StopMovingOrSizing()
+    SaveDisplayPosition()
+  end
+  BRM.FlushBarDragStop = function()
+    if not barStopDeferred then return end
+    barStopDeferred = false
     display:StopMovingOrSizing()
     SaveDisplayPosition()
   end
@@ -2386,6 +2414,11 @@ local function ConfigureCast(slot, alert)
   slot.castText, slot.castVerb = nil, nil
   slot.combatDeferred = false
   slot.trimKey = nil
+  -- (1.6.39) Which reminder this slot's click state belongs
+  -- to. The tooltip checks it before promising any click
+  -- action, so a slot can never advertise another
+  -- reminder's click (the 2026-11-29 combat chimera).
+  slot.configuredKey = rem.key
   -- (1.6.36) The shard trim slot arms no cast at all: its
   -- left click deletes one excess shard (the slot's OnClick
   -- hook in MakeDisplay reads trimKey). The trim is its own
@@ -2600,19 +2633,36 @@ function BRM.RefreshDisplay()
     -- the visuals of slots that are already on screen.
     castDirty = true
     if frame:IsShown() then
-      for i, slot in ipairs(slots) do
-        if slot:IsShown() and alerts[i] then
+      for _, slot in ipairs(slots) do
+        if slot:IsShown() and slot.pairedKey then
+          -- (1.6.39) Combat repaint pairs by KEY, never by
+          -- index: a slot is only re-painted with the reminder
+          -- it was configured for out of combat, so its face
+          -- can never drift away from its armed click (the
+          -- 2026-11-29 chimera — Satchel face, camp click —
+          -- came from index pairing against a shifted alert
+          -- list). If the slot's own reminder has resolved
+          -- mid-combat, its last face simply stands; a NEW
+          -- alert gets no slot until combat ends — it could
+          -- not be configured mid-combat anyway.
           -- Tooltip reads this: the slot becomes clickable after
           -- combat (its cast could not be configured mid-combat).
           slot.combatDeferred = true
-          PaintSlot(slot, alerts[i])
+          for _, a in ipairs(alerts) do
+            if a.rem.key == slot.pairedKey then
+              PaintSlot(slot, a)
+              break
+            end
+          end
         end
       end
     end
     return
   end
   if #alerts == 0 then
-    for _, s in ipairs(slots) do s.alert = nil; s:Hide() end
+    for _, s in ipairs(slots) do
+      s.alert = nil; s.pairedKey = nil; s:Hide()
+    end
     frame:Hide()
     return
   end
@@ -2658,8 +2708,13 @@ function BRM.RefreshDisplay()
       PaintSlot(slot, alert)
       slot:Show()
       ConfigureCast(slot, alert)
+      -- (1.6.39) The pairing the combat repaint must honour:
+      -- this slot shows and clicks for THIS reminder until
+      -- the next out-of-combat refresh says otherwise.
+      slot.pairedKey = alert.rem.key
     else
       slot.alert = nil
+      slot.pairedKey = nil
       slot:Hide()
     end
   end
@@ -2793,6 +2848,9 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     RefreshFood()
     RefreshUseItems()
     RefreshPetFood()
+    -- (1.6.39) A bar drag stopped by combat start finishes
+    -- its stop here, now that the call is legal again.
+    if BRM.FlushBarDragStop then BRM.FlushBarDragStop() end
     Rebuild()
     if castDirty then castDirty = false; BRM.RefreshDisplay() end
   elseif event == "PLAYER_REGEN_DISABLED" then

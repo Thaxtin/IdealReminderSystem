@@ -1,8 +1,24 @@
 # Ideal Reminder System
 
-Lightweight buff, weapon-enchant and item reminders for **WoW Forever**.
-No libraries, no dependencies. MIT License — Copyright (c) 2026 Thaxtin
-(see `LICENSE`).
+**Status:** 1.6.39 — current build, live-tested on WoW Forever 1.60.1.
+
+**Holding pen** — known items waiting on a live in-game check
+(nothing here is guessed at or shipped on a guess):
+- The Warlock Infernal Stone reminder gates on the spell name
+  "Summon Infernal"; Forever's sources call that spell "Inferno".
+  If the live name differs, that one reminder stays silent until
+  the spellbook census settles the name.
+- The Hunter Feed Pet preset has not yet been exercised live —
+  the first Hunter to run it (a guildmate's alt) is its test.
+- The Ankh stack size in the research notes is single-sourced;
+  one glance at a reagent vendor settles it.
+
+Lightweight buff, weapon-enchant, supply and pet reminders for
+**WoW Forever** — one clickable icon appears only when something
+is missing or running low, and the rest of the time you never
+see it. No libraries, no dependencies. MIT License — Copyright
+(c) 2026 Thaxtin (see `LICENSE`). Release notes: see
+`CHANGELOG.md`.
 
 ## What it does
 
@@ -13,7 +29,10 @@ No libraries, no dependencies. MIT License — Copyright (c) 2026 Thaxtin
 - **Warlock extras:** Soulstone tracked **on whoever holds it** in your
   party (the icon names the holder and the time left), a main-hand
   weapon-enchant reminder (Firestone/Spellstone), Healthstone and
-  Soul Shard bag counts, and a pet reminder.
+  Soul Shard bag counts, and a pet reminder. Soul Shards can also
+  **trim to a cap**: tick "trim" on the Soul Shards row and the bar
+  icon deletes one excess shard per click (the game only allows
+  deleting inside a real click — one per click, never automatic).
 - **Hunter extras (1.6.11):** a **Feed Pet** reminder that watches
   your pet's happiness — quiet while the pet is Happy, it pops up
   when happiness drops (Content, Unhappy), naming the mood and the
@@ -59,9 +78,12 @@ No libraries, no dependencies. MIT License — Copyright (c) 2026 Thaxtin
   names, optional names next to icons, pulsing missing reminders,
   icon size and spacing, hide conditions (combat / resting / flight
   paths / mounted), and a click-to-cast on/off switch.
-- A **minimap button** (built-in game icon, drag to move it around the
-  minimap edge) opens the options. The icon is a **placeholder** —
-  the campfire spell icon — until a final one is chosen.
+- A **minimap button** (a pocketwatch icon, drag to move it around
+  the minimap edge) opens the options.
+- **Titan Panel (optional):** if Titan Panel is installed, a
+  pocketwatch status light appears on the bar — "Reminders: all
+  quiet", or the count when reminders are active — and clicking it
+  opens the options. Titan is never required.
 
 ## Adding your own reminders — no IDs, ever
 
@@ -98,8 +120,8 @@ your group members for that buff, like the built-in Soulstone.
 
 ### Item reminders count both ways
 
-Each item reminder has a **Low / Goal** mode (toggle it on its row in
-the Reminders tab) and a count:
+Each item reminder has a **Low / Goal / CD** mode (cycle it on its
+row in the Reminders tab) and a count:
 
 - **Low** — warn when the count falls *below* the number. For stock
   you consume: Healthstones, Soul Shards, potions.
@@ -107,6 +129,9 @@ the Reminders tab) and a count:
   farming targets: "tell me when I have 50 wool." The alert stays up
   quietly until the count drops below the target again, which re-arms
   it for the next run.
+- **CD** — cooldown watch for use-effect items (trinkets and the
+  like): quiet while the item's cooldown runs, with the row counting
+  down, and the icon appears the moment it is ready again.
 
 ## Honest restrictions (client rules, not bugs)
 
@@ -154,7 +179,15 @@ the Reminders tab) and a count:
 ## Install
 
 Copy the `IdealReminderSystem` folder into your WoW Forever
-`Interface/AddOns/` folder and enable it on the character screen.
+`Interface/AddOns/` folder (the `_forever_` client's AddOns folder)
+and enable it on the character screen.
 
-*Not tested in game yet — first live test pending. Report what you see,
-good or bad.*
+## Reporting a problem
+
+Reporting a problem? Copy this and fill it in — and post it in CurseForge Comments:
+Version:
+What happened:
+What you expected instead:
+Screenshot or error text, if you have it:
+Class & level:
+Reminder: (name from the Reminders list)
