@@ -1,1 +1,160 @@
-# IdealReminderSystem
+# Ideal Reminder System
+
+Lightweight buff, weapon-enchant and item reminders for **WoW Forever**.
+No libraries, no dependencies. MIT License — Copyright (c) 2026 Thaxtin
+(see `LICENSE`).
+
+## What it does
+
+- **Zero setup:** on login it detects your class and switches on that
+  class's preset reminders — Battle Shout, Mage armors, Demon Skin/Armor,
+  Fortitude, Mark of the Wild, and so on — plus the universal set
+  (Camp Benefits, Well Fed, Sleeping Bag / Well Rested).
+- **Warlock extras:** Soulstone tracked **on whoever holds it** in your
+  party (the icon names the holder and the time left), a main-hand
+  weapon-enchant reminder (Firestone/Spellstone), Healthstone and
+  Soul Shard bag counts, and a pet reminder.
+- **Hunter extras (1.6.11):** a **Feed Pet** reminder that watches
+  your pet's happiness — quiet while the pet is Happy, it pops up
+  when happiness drops (Content, Unhappy), naming the mood and the
+  pet's damage modifier. Its tooltip also names a suggested food:
+  the lowest-level item in your bags that your pet's diet allows.
+  Clicking casts Feed Pet; you click the food, as the game requires.
+- **Emergency consumables (1.6.0):** when your health falls to a
+  threshold you set (default 30%, each has its own), an icon pops
+  up for your best healing potion — and a second one for a
+  Healthstone if you carry one. Click to drink/use the highest
+  rank in your bags. **(1.6.1)** Mana users get a third one: at
+  the mana threshold you set (default 25%) an icon pops up for
+  your best mana potion. Healing and mana potions share one
+  cooldown in this game, so while it runs both potion icons show
+  the cooldown swipe — the option is there, just locked for a
+  moment. (The Healthstone's cooldown is separate.) The Well Fed icon is clickable too: it eats
+  the best food in your bags, or a food you pin with the
+  **Food:** menu on its Reminders row. **(1.6.2)** Auto classifies
+  Food & Drink items by their own tooltip text — foods that grant
+  Well Fed first, then plain health-restoring foods — so drinks
+  are never eaten by Auto (a hand-pinned item still wins). The
+  Sleeping Bag and Camp Benefits icons are clickable too: they
+  use the Cozy Sleeping Bag / a campfire kit from your bags.
+- Icons appear only when something is **missing or about to expire**
+  (warning time is adjustable per reminder). Move the icon row by
+  **right-click-drag**; the position saves when you let go. A sound
+  plays when a reminder appears and missing icons pulse — both are
+  **on by default** (a reminder you don't notice is no reminder)
+  and can be switched off in Settings.
+- **Left-click an icon to recast** where possible (see restrictions
+  below). Right-click never casts — it drags the bar, and
+  **Shift+right-click** on an icon opens the options. Hovering
+  an icon shows the reminder's name, its state, what satisfies it,
+  and what a click will cast.
+- The Reminders tab shows two-line rows with a plain-language
+  explanation under each name, a live coloured status word
+  (ok / missing / low / expiring / off), and — for buffs with more
+  than one castable spell — a **Casts:** button that pins which
+  spell a click casts (Auto = highest known rank). A quick-add box
+  at the bottom of the tab adds your own buff by name (checked
+  before saving, same as Add Buff's Add By Name).
+- Settings → Display: horizontal icons or a vertical list with
+  names, optional names next to icons, pulsing missing reminders,
+  icon size and spacing, hide conditions (combat / resting / flight
+  paths / mounted), and a click-to-cast on/off switch.
+- A **minimap button** (built-in game icon, drag to move it around the
+  minimap edge) opens the options. The icon is a **placeholder** —
+  the campfire spell icon — until a final one is chosen.
+
+## Adding your own reminders — no IDs, ever
+
+Open `/irs` (or click the minimap button) and use the tabs. The
+tab lists scroll (mouse wheel or the slim scrollbar), and the
+window itself is resizable — drag its bottom-right corner; the
+size is remembered. The panel wears the Ideal house style —
+red-brown buttons with gold edges, the active tab underlined
+in gold, Settings grouped under Alerts / Display / Behaviour
+headers, and a drawn banner plate in Cavaliers of Virtue
+colours (royal red and gold) over the IDEAL seal.
+
+0. **Shift+Alt+click (fastest):** Shift+Alt+click a buff icon
+   currently on you, a spell in your spellbook, or an item in
+   your bags to track it immediately. Both modifiers together,
+   so it never collides with other addons' plain-Alt gestures.
+1. **Add Buff → "On you now":** a live list of the buffs currently on
+   you. Click **Add** next to one. Done — the addon stores the real
+   spell itself, so it can never end up as a broken "?" entry.
+2. **Add Item → "In your bags":** click **Add** next to an item to
+   track its count (see the two count modes below). Use the
+   **New: Low / New: Goal** button on that tab to choose which mode
+   new items get.
+3. **Add Buff → "Learn Next Buff":** click it, then cast or receive the
+   buff you want to track. The addon captures it and asks you to
+   confirm — handy for buffs that aren't on you right now.
+4. **Add Buff → type a name:** a fallback. The name is checked *before*
+   saving; if the game doesn't know a spell by that name, nothing is
+   saved and you get a plain message saying so.
+
+Every custom reminder can be switched on/off, given its own warning
+time, and (for buffs) scoped to **Me** or **Party** — party scope watches
+your group members for that buff, like the built-in Soulstone.
+
+### Item reminders count both ways
+
+Each item reminder has a **Low / Goal** mode (toggle it on its row in
+the Reminders tab) and a count:
+
+- **Low** — warn when the count falls *below* the number. For stock
+  you consume: Healthstones, Soul Shards, potions.
+- **Goal** — alert *once* when the count *reaches* the number. For
+  farming targets: "tell me when I have 50 wool." The alert stays up
+  quietly until the count drops below the target again, which re-arms
+  it for the next run.
+
+## Honest restrictions (client rules, not bugs)
+
+- **Combat:** Forever hides buff details from addons during combat.
+  This addon treats an unreadable scan as "unknown" and falls back to
+  the last expiry it saw — it will never falsely shout "missing"
+  mid-fight, but a buff that drops *during* combat is only picked up
+  once combat ends.
+- **Broken buff clocks:** Forever sometimes reports a buff that is
+  standing on you with a zero/unusable expiry time. Presence wins:
+  a buff (or weapon enchant, or a party member's Soulstone) that
+  is *there* is treated as covered, never as "expiring 0s".
+- **Re-ID'd buffs (1.6.3):** Forever gives some buffs different
+  spell IDs than the classic data the presets carry. When a buff
+  with the right name and a real timer is standing on you, IRS
+  accepts it and remembers its ID for that character, so from
+  then on it matches by ID. (A timeless namesake entry — a hidden
+  component aura — is still never accepted on name alone.)
+- **Click-to-cast:** the game only allows click behaviour to be set up
+  out of combat. An icon that first appears mid-combat becomes
+  clickable after combat ends.
+- **Weapon enchants:** the client reports that your main hand *has* a
+  temporary enchant and how long is left — it does not say *which*
+  enchant. The reminder therefore says "weapon enchant"; for a Warlock
+  who only runs a Firestone/Spellstone, that is the Firestone reminder
+  in practice.
+- **Soulstone out of sight:** if the holder is out of range, the addon
+  keeps the last expiry it saw instead of guessing. It can only watch
+  people in your group.
+- **Sleeping Bag (Well Rested):** only applies while you actually
+  carry a Cozy Sleeping Bag — no bag in your bags, no reminder,
+  ever. While you carry one it behaves like any other buff
+  reminder from the moment you log in: missing when the buff is
+  off, and it warns below 3 stacks. (Before 1.6.3 it instead
+  stayed silent until you'd had the buff once each session.)
+- **Well Fed:** matched by the "Well Fed" aura (Forever's unified food
+  buff) and by its icon; a few Classic-era foods with odd buff names
+  may not be caught.
+
+## Commands
+
+- `/irs` — open options (`/brm` still works as an alias)
+- `/irs test` — show all enabled reminders for 10 seconds
+
+## Install
+
+Copy the `IdealReminderSystem` folder into your WoW Forever
+`Interface/AddOns/` folder and enable it on the character screen.
+
+*Not tested in game yet — first live test pending. Report what you see,
+good or bad.*
