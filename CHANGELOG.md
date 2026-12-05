@@ -1,5 +1,10 @@
 # Ideal Reminder System — Changelog
 
+## 1.6.43
+New: you can hide the minimap button — untick "Show
+the minimap button" in Settings; /irs still opens the
+panel.
+
 ## 1.6.42
 Fix: the Emergency: Healing Potion row shows its potion
 icon again. The game itself answers with a question-mark

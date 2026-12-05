@@ -1881,6 +1881,7 @@ local function ShowTab(name)
     sc.hideRestingCheck:SetChecked(gdb.hideResting)
     sc.hideTaxiCheck:SetChecked(gdb.hideTaxi)
     sc.hideMountedCheck:SetChecked(gdb.hideMounted)
+    sc.minimapCheck:SetChecked(gdb.minimapShow)
     if not sc.sizeBox:HasFocus() then -- Fix H focus guard
       sc.sizeBox:SetText(tostring(gdb.iconSize or 36))
     end
@@ -2522,13 +2523,25 @@ local function BuildPanel()
       BRM.GlobalDB().hideMounted = v; BRM.RefreshDisplay()
     end)
   hideMountedCheck:SetChecked(gdb.hideMounted)
+  -- (1.6.43) Minimap button visibility (house rule,
+  -- 2026-12-05): every Ideal minimap button can be
+  -- hidden from the options; /irs is the way back in.
+  local minimapCheck = MakeCheck(content.settings,
+    "Show the minimap button", 16, -414,
+    function(v)
+      BRM.GlobalDB().minimapShow = v
+      if BRM.ApplyMinimapVisibility then
+        BRM.ApplyMinimapVisibility()
+      end
+    end)
+  minimapCheck:SetChecked(gdb.minimapShow)
   BRM._settingsControls = {
     sound = soundCheck, scaleText = scaleText, layoutBtn = layoutBtn,
     namesCheck = namesCheck, pulseCheck = pulseCheck,
     clickCastCheck = clickCastCheck, hideCombatCheck = hideCombatCheck,
     hideRestingCheck = hideRestingCheck, hideTaxiCheck = hideTaxiCheck,
     hideMountedCheck = hideMountedCheck, sizeBox = sizeBox,
-    spacingBox = spacingBox,
+    spacingBox = spacingBox, minimapCheck = minimapCheck,
   }
   -- (1.6.22) The two note blocks that used to sit at the
   -- bottom of this tab moved to About — the section headers
@@ -2622,6 +2635,9 @@ local function BuildPanel()
   -- so the three never drift. Rendered IDLE-style: gold
   -- version, entry text, a blank line between entries.
   local WHATS_NEW = {
+    { "1.6.43", "New: you can hide the minimap button "
+      .. "— untick 'Show the minimap button' in "
+      .. "Settings; /irs still opens the panel." },
     { "1.6.42", "Fix: the Emergency: Healing Potion row "
       .. "shows its potion icon again. The game itself "
       .. "answers with a question-mark picture for the "
@@ -2639,8 +2655,6 @@ local function BuildPanel()
       .. "status light added." },
     { "1.6.38", "Fix: a party member's Soulstone could "
       .. "read 'missing' while they held it." },
-    { "1.6.37", "What's-new notes now appear in chat once "
-      .. "per update." },
   }
   local wnParts = {}
   for _, e in ipairs(WHATS_NEW) do

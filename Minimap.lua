@@ -26,6 +26,18 @@ local function UpdatePosition()
 end
 BRM.UpdateMinimapButton = UpdatePosition
 
+-- (1.6.43) The Settings tick (house rule, 2026-12-05:
+-- every Ideal minimap button can be hidden from the
+-- options). Show/Hide only — the button keeps its
+-- scripts, drag state and collector registration, so
+-- unticking brings it straight back; /irs opens the
+-- panel while it is hidden.
+function BRM.ApplyMinimapVisibility()
+  if not button then return end
+  if BRM.GlobalDB().minimapShow == false then button:Hide()
+  else button:Show() end
+end
+
 local function AngleFromCursor()
   local mx, my = Minimap:GetCenter()
   local scale = Minimap:GetEffectiveScale()
@@ -93,6 +105,8 @@ local function MakeButton()
   end)
 
   UpdatePosition()
+  BRM._minimapButton = button
+  BRM.ApplyMinimapVisibility()
   return button
 end
 

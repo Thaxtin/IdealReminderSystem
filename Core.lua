@@ -79,6 +79,10 @@ local function SanitizeGlobalDB(db)
   if type(db.spacing) ~= "number" then db.spacing = 4 end
   db.spacing = math.max(0, math.min(12, db.spacing))
   if type(db.minimapAngle) ~= "number" then db.minimapAngle = 200 end
+  -- (1.6.43) Minimap button visibility (house rule,
+  -- 2026-12-05): shown by default; the Settings tick
+  -- hides it, and /irs is the way back in.
+  if type(db.minimapShow) ~= "boolean" then db.minimapShow = true end
   -- Options panel size (1.5.0, Feature 1): persisted across
   -- sessions, restored on open; nil = the default 580x560.
   if type(db.panelW) ~= "number" then db.panelW = nil end
