@@ -1,5 +1,9 @@
 # Ideal Reminder System — Changelog
 
+## 1.6.41
+Fix: the Emergency: Healing Potion row shows its potion
+icon again, not a question mark.
+
 ## 1.6.40
 What's New notes have their own tab now, and the About
 page no longer runs under the Close button.

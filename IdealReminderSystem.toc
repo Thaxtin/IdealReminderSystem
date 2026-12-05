@@ -2,7 +2,7 @@
 ## Title: Ideal Reminder System
 ## Notes: Lightweight buff, weapon-enchant and item reminders for WoW Forever. Auto class presets, party Soulstone tracking, and click-to-add custom reminders — no IDs to type. /irs for options.
 ## Author: Thaxtin
-## Version: 1.6.40
+## Version: 1.6.41
 ## IconTexture: Interface\Icons\INV_Misc_PocketWatch_01
 ## SavedVariables: IdealReminderSystemDB
 ## SavedVariablesPerCharacter: IdealReminderSystemCharDB

@@ -522,10 +522,23 @@ function BRM.SpellIconFor(rem)
   -- (their first tracked item's icon), so every preset kind has
   -- exactly one resolver — the Engine used to special-case items
   -- after calling this, the rows in Options had their own branch.
-  local itemId = rem.itemId or (rem.items and rem.items[1])
-  if itemId and C_Item and C_Item.GetItemIconByID then
-    local ok, icon = pcall(C_Item.GetItemIconByID, itemId)
-    if ok and icon then return icon end
+  -- (1.6.41) Walk the WHOLE ladder, not just the top entry: the
+  -- healing ladder's top ID (54196, one of the unverified
+  -- Forever IDs) has no icon on this client, so the Emergency:
+  -- Healing Potion row fell through to the fallback and showed
+  -- a question mark — while the mana row, whose top ID is a
+  -- classic one, showed fine (Jason's gallery screenshot,
+  -- 2026-12-05). First entry whose icon resolves wins.
+  if C_Item and C_Item.GetItemIconByID then
+    local ids = {}
+    if rem.itemId then ids[#ids + 1] = rem.itemId end
+    if rem.items then
+      for _, id in ipairs(rem.items) do ids[#ids + 1] = id end
+    end
+    for _, id in ipairs(ids) do
+      local ok, icon = pcall(C_Item.GetItemIconByID, id)
+      if ok and icon then return icon end
+    end
   end
   if rem.names and Engine.auraIcons then
     for _, n in ipairs(rem.names) do

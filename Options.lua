@@ -2550,13 +2550,25 @@ local function BuildPanel()
     "MIT License — Copyright (c) 2026 Thaxtin",
     16, -126, "GameFontNormal")
   aboutBody[#aboutBody + 1] = abLicense
-  MakeLabel(content.about, "Other Ideal addons:", 16, -162)
+  -- (1.6.41) The shared help line (About master; Jason
+  -- approved it 2026-12-05, wording corrected the same
+  -- day): verbatim on every Ideal addon, after the
+  -- license, before the family section. Everything
+  -- below shifts down 18 to pay for it; the pointer
+  -- still ends ~30px above the Close band.
+  local abHelp = MakeWrappedLabel(content.about,
+    "Questions or bugs: leave a comment on this addon's "
+      .. "CurseForge page.",
+    16, -144, INNER_W, "GameFontNormal")
+  wideLabels[#wideLabels + 1] = abHelp
+  aboutBody[#aboutBody + 1] = abHelp
+  MakeLabel(content.about, "Other Ideal addons:", 16, -180)
   local abIdle = MakeWrappedLabel(content.about,
     "Ideal Dungeon Level Explorer (IDLE) — dungeon timing at a " ..
     "glance: the level you can pick up ALL of a dungeon's quests, " ..
     "and the level you can realistically complete them all. Opens " ..
     "from its minimap button (the Dungeon Finder eye).",
-    16, -186, INNER_W, "GameFontNormal")
+    16, -204, INNER_W, "GameFontNormal")
   wideLabels[#wideLabels + 1] = abIdle
   aboutBody[#aboutBody + 1] = abIdle
   -- (1.6.22) The notes from the Settings tab's old bottom,
@@ -2564,7 +2576,7 @@ local function BuildPanel()
   local abNote1 = MakeWrappedLabel(content.about,
     "Moving the bar: right-click and drag the reminder bar to move " ..
     "it; the position saves when you let go. Casting is left-click " ..
-    "only — a right-click never casts.", 16, -260, INNER_W,
+    "only — a right-click never casts.", 16, -278, INNER_W,
     "GameFontNormal")
   wideLabels[#wideLabels + 1] = abNote1
   aboutBody[#aboutBody + 1] = abNote1
@@ -2573,7 +2585,7 @@ local function BuildPanel()
     "appear during combat become clickable only after combat ends — " ..
     "that is a client restriction, not a bug. During combat the game " ..
     "hides buff details, so reminders never falsely report 'missing' " ..
-    "mid-fight.", 16, -318, INNER_W, "GameFontNormal")
+    "mid-fight.", 16, -336, INNER_W, "GameFontNormal")
   wideLabels[#wideLabels + 1] = abNote2
   aboutBody[#aboutBody + 1] = abNote2
   -- (1.6.37) The What's New list lived at the bottom of
@@ -2584,7 +2596,7 @@ local function BuildPanel()
   -- What stays here is the pointer, as on IDLE's About.
   local abPointer = MakeLabel(content.about,
     "What changed in each build: see the What's New tab.",
-    16, -388, "GameFontNormal")
+    16, -406, "GameFontNormal")
   aboutBody[#aboutBody + 1] = abPointer
   BRM._aboutBodyLabels = aboutBody
   BRM._aboutPage = content.about
@@ -2599,6 +2611,9 @@ local function BuildPanel()
   -- so the three never drift. Rendered IDLE-style: gold
   -- version, entry text, a blank line between entries.
   local WHATS_NEW = {
+    { "1.6.41", "Fix: the Emergency: Healing Potion row "
+      .. "shows its potion icon again, not a question "
+      .. "mark." },
     { "1.6.40", "What's New notes have their own tab now, "
       .. "and the About page no longer runs under the "
       .. "Close button." },
@@ -2613,8 +2628,6 @@ local function BuildPanel()
     { "1.6.36", "Soul Shards can trim to a cap: tick "
       .. "'trim' on the Soul Shards row, click the bar "
       .. "icon." },
-    { "1.6.35", "Fix: Well Fed no longer claims 'no "
-      .. "suitable food' until a /reload." },
   }
   local wnParts = {}
   for _, e in ipairs(WHATS_NEW) do
