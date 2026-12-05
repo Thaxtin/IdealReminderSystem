@@ -1,5 +1,11 @@
 # Ideal Reminder System — Changelog
 
+## 1.6.42
+Fix: the Emergency: Healing Potion row shows its potion
+icon again. The game itself answers with a question-mark
+picture for the newest potions; the reminder now skips
+past it.
+
 ## 1.6.41
 Fix: the Emergency: Healing Potion row shows its potion
 icon again, not a question mark.

@@ -73,8 +73,8 @@
 BRM = BRM or {}
 BRM.NAME = "IdealReminderSystem"
 BRM.TITLE = "Ideal Reminder System"
-BRM.VERSION = "1.6.41"
--- (1.6.41) The what's-new one-liner for THIS build: printed
+BRM.VERSION = "1.6.42"
+-- (1.6.42) The what's-new one-liner for THIS build: printed
 -- once in chat on the first login after an update (see
 -- BRM.CheckVersionNote in Core.lua) and mirrored at the
 -- top of the About tab's What's New list. One plain
@@ -82,7 +82,9 @@ BRM.VERSION = "1.6.41"
 -- rewritten every build, never accumulated here (the
 -- About list carries the recent history).
 BRM.WHATSNEW = "Fix: the Emergency: Healing Potion row "
-  .. "shows its potion icon again, not a question mark."
+  .. "shows its potion icon again. The game itself "
+  .. "answers with a question-mark picture for the "
+  .. "newest potions; the reminder now skips past it."
 
 BRM.Presets = {
   -- ================= Universal (every class) =================

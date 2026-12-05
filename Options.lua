@@ -263,10 +263,21 @@ local function RowIconFor(rem)
     local ic = BRM.SpellIconFor and BRM.SpellIconFor(rem)
     if ic then return ic end
   elseif rem.kind == "item" then
-    local id = rem.itemId or (rem.items and rem.items[1])
-    if id and C_Item and C_Item.GetItemIconByID then
-      local ok, icon = pcall(C_Item.GetItemIconByID, id)
-      if ok and icon then return icon end
+    -- (1.6.42) Walk the whole ladder through Core's helper, like
+    -- the emergency branch below: a single top-entry probe hits
+    -- the same question-mark trap on any ladder whose top ID has
+    -- no icon of its own on this client.
+    if BRM.ItemIconByID then
+      if rem.itemId then
+        local icon = BRM.ItemIconByID(rem.itemId)
+        if icon then return icon end
+      end
+      if rem.items then
+        for _, id in ipairs(rem.items) do
+          local icon = BRM.ItemIconByID(id)
+          if icon then return icon end
+        end
+      end
     end
   elseif rem.kind == "weapon" then
     -- (1.6.33) A weapon preset with spell data of its own (the
@@ -2611,6 +2622,11 @@ local function BuildPanel()
   -- so the three never drift. Rendered IDLE-style: gold
   -- version, entry text, a blank line between entries.
   local WHATS_NEW = {
+    { "1.6.42", "Fix: the Emergency: Healing Potion row "
+      .. "shows its potion icon again. The game itself "
+      .. "answers with a question-mark picture for the "
+      .. "newest potions; the reminder now skips past "
+      .. "it." },
     { "1.6.41", "Fix: the Emergency: Healing Potion row "
       .. "shows its potion icon again, not a question "
       .. "mark." },
@@ -2625,9 +2641,6 @@ local function BuildPanel()
       .. "read 'missing' while they held it." },
     { "1.6.37", "What's-new notes now appear in chat once "
       .. "per update." },
-    { "1.6.36", "Soul Shards can trim to a cap: tick "
-      .. "'trim' on the Soul Shards row, click the bar "
-      .. "icon." },
   }
   local wnParts = {}
   for _, e in ipairs(WHATS_NEW) do

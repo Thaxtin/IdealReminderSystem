@@ -513,10 +513,27 @@ local function SpellTexture(x)
   return nil
 end
 
+-- (1.6.42) The question-mark fileID. GetItemIconByID returns it —
+-- truthy — for items that have no icon of their own on this
+-- client (live probe, Jason's Test tab, 2026-12-05: item 54196
+-- -> the question-mark fileID, while 13446 -> 134834).
+-- 1.6.41's ladder walk
+-- accepted it as an icon and stopped at the first rung, so the
+-- Emergency: Healing Potion row still showed the question mark
+-- in game. Every icon resolution goes through this helper, which
+-- treats the question mark as "no icon".
+local QUESTION_ICON = 134400
+function BRM.ItemIconByID(id)
+  if not (C_Item and C_Item.GetItemIconByID) then return nil end
+  local ok, icon = pcall(C_Item.GetItemIconByID, id)
+  if ok and icon and icon ~= QUESTION_ICON then return icon end
+  return nil
+end
+
 function BRM.SpellIconFor(rem)
-  if rem.iconItem and C_Item and C_Item.GetItemIconByID then
-    local ok, icon = pcall(C_Item.GetItemIconByID, rem.iconItem)
-    if ok and icon then return icon end
+  if rem.iconItem then
+    local icon = BRM.ItemIconByID(rem.iconItem)
+    if icon then return icon end
   end
   -- (1.4.3) Item reminders resolve through this shared path too
   -- (their first tracked item's icon), so every preset kind has
@@ -529,16 +546,14 @@ function BRM.SpellIconFor(rem)
   -- a question mark — while the mana row, whose top ID is a
   -- classic one, showed fine (Jason's gallery screenshot,
   -- 2026-12-05). First entry whose icon resolves wins.
-  if C_Item and C_Item.GetItemIconByID then
-    local ids = {}
-    if rem.itemId then ids[#ids + 1] = rem.itemId end
-    if rem.items then
-      for _, id in ipairs(rem.items) do ids[#ids + 1] = id end
-    end
-    for _, id in ipairs(ids) do
-      local ok, icon = pcall(C_Item.GetItemIconByID, id)
-      if ok and icon then return icon end
-    end
+  local ids = {}
+  if rem.itemId then ids[#ids + 1] = rem.itemId end
+  if rem.items then
+    for _, id in ipairs(rem.items) do ids[#ids + 1] = id end
+  end
+  for _, id in ipairs(ids) do
+    local icon = BRM.ItemIconByID(id)
+    if icon then return icon end
   end
   if rem.names and Engine.auraIcons then
     for _, n in ipairs(rem.names) do
@@ -1117,7 +1132,7 @@ local function BestInLadder(items)
         itemId = id, count = n,
         name = (C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
           or ("Item " .. id),
-        icon = C_Item.GetItemIconByID and C_Item.GetItemIconByID(id),
+        icon = BRM.ItemIconByID(id),
       }
     end
   end
@@ -1401,8 +1416,7 @@ local function ResolveFood(rem)
                  name = (C_Item.GetItemNameByID
                          and C_Item.GetItemNameByID(rem.pinFood))
                         or ("Item " .. rem.pinFood),
-                 icon = C_Item.GetItemIconByID
-                        and C_Item.GetItemIconByID(rem.pinFood) }
+                 icon = BRM.ItemIconByID(rem.pinFood) }
       end
     end
     local auto = list[1]
@@ -1891,10 +1905,10 @@ local function Rebuild()
           if not icon and aura then icon = aura.icon end
           if not icon then icon = BRM.SpellIconFor(rem) end
           if not icon and rem.itemId then
-            icon = C_Item.GetItemIconByID and C_Item.GetItemIconByID(rem.itemId)
+            icon = BRM.ItemIconByID(rem.itemId)
           end
           if not icon and rem.items and rem.items[1] then
-            icon = C_Item.GetItemIconByID and C_Item.GetItemIconByID(rem.items[1])
+            icon = BRM.ItemIconByID(rem.items[1])
           end
           local alert = {
             rem = rem, state = state, remaining = remaining,
