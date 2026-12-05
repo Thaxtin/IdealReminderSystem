@@ -2231,16 +2231,20 @@ local function BuildPanel()
   local tabs = {
     { "reminders", "Reminders" }, { "addbuff", "Add Buff" },
     { "additem", "Add Item" }, { "settings", "Settings" },
-    { "about", "About" },
+    { "whatsnew", "What's New" }, { "about", "About" },
   }
+  -- (1.6.40) Six tabs (What's New added): the buttons
+  -- narrow so the row still fits the panel's width.
+  local tabW = (#tabs > 5) and 88 or 104
+  local tabPitch = (#tabs > 5) and 93 or 110
   for i, t in ipairs(tabs) do
-    local b = MakeButton(panel, t[2], 104, 24)
-    b:SetPoint("TOPLEFT", panel, "TOPLEFT", 16 + (i - 1) * 110, -68)
+    local b = MakeButton(panel, t[2], tabW, 24)
+    b:SetPoint("TOPLEFT", panel, "TOPLEFT", 16 + (i - 1) * tabPitch, -68)
     b:SetScript("OnClick", function() ShowTab(t[1]) end)
     -- (1.6.22) The active tab's gold underline (ShowTab
     -- drives its visibility).
     local u = b:CreateTexture(nil, "ARTWORK")
-    u:SetSize(100, 2)
+    u:SetSize(tabW - 4, 2)
     u:SetPoint("BOTTOM", b, "BOTTOM", 0, 2)
     u:SetColorTexture(1, 0.82, 0.35, 1)
     u:Hide()
@@ -2249,7 +2253,7 @@ local function BuildPanel()
   end
 
   for _, name in ipairs({ "reminders", "addbuff", "additem", "settings",
-      "about" }) do
+      "whatsnew", "about" }) do
     local f = CreateFrame("Frame", nil, panel)
     f:SetPoint("TOPLEFT", panel, "TOPLEFT", 8, -100)
     f:SetSize(564, 430)
@@ -2572,32 +2576,57 @@ local function BuildPanel()
     "mid-fight.", 16, -318, INNER_W, "GameFontNormal")
   wideLabels[#wideLabels + 1] = abNote2
   aboutBody[#aboutBody + 1] = abNote2
-  -- (1.6.37) What's New: the recent builds in one line
-  -- each, newest first — the same sentences the chat note
-  -- prints on the first login after an update (the current
-  -- build's line is BRM.WHATSNEW in Presets.lua; when a
-  -- build ships, its line is copied to the top of this
-  -- list and the oldest falls off — four entries is the
-  -- standing depth, what the page has room for).
-  MakeLabel(content.about, "What's new:", 16, -388)
-  local abNew = MakeWrappedLabel(content.about,
-    "1.6.39 — Priest candle reminders start at the right "
-      .. "levels; the bar can no longer show one item and "
-      .. "click another in combat; Titan Panel status "
-      .. "light added.\n"
-      .. "1.6.38 — Fix: a party member's Soulstone could read "
-      .. "'missing' while they held it.\n"
-      .. "1.6.37 — What's-new notes now appear in chat once per "
-      .. "update; full list here.\n"
-      .. "1.6.36 — Soul Shards can trim to a cap: tick 'trim' "
-      .. "on the Soul Shards row, click the bar icon.",
-    16, -412, INNER_W, "GameFontNormal")
-  wideLabels[#wideLabels + 1] = abNew
-  aboutBody[#aboutBody + 1] = abNew
-  BRM._whatsNewLabel = abNew
+  -- (1.6.37) The What's New list lived at the bottom of
+  -- this page; (1.6.40) it moved to its own tab (below) —
+  -- a two-line entry had pushed its last line under the
+  -- Close button (Jason's screenshot, 2026-12-05), and
+  -- the house pattern gives the list a page of its own.
+  -- What stays here is the pointer, as on IDLE's About.
+  local abPointer = MakeLabel(content.about,
+    "What changed in each build: see the What's New tab.",
+    16, -388, "GameFontNormal")
+  aboutBody[#aboutBody + 1] = abPointer
   BRM._aboutBodyLabels = aboutBody
   BRM._aboutPage = content.about
   BRM._aboutHeading = aboutHeading
+
+  -- (1.6.40) What's New tab (house rule 17): the recent
+  -- builds, newest first, as DATA — when a build ships,
+  -- its entry is prepended here and the oldest falls
+  -- off; six entries is what the page comfortably fits.
+  -- The current build's entry matches BRM.WHATSNEW (the
+  -- chat line) and its CHANGELOG section — same words,
+  -- so the three never drift. Rendered IDLE-style: gold
+  -- version, entry text, a blank line between entries.
+  local WHATS_NEW = {
+    { "1.6.40", "What's New notes have their own tab now, "
+      .. "and the About page no longer runs under the "
+      .. "Close button." },
+    { "1.6.39", "Priest candle reminders start at the "
+      .. "right levels; the bar can no longer show one "
+      .. "item and click another in combat; Titan Panel "
+      .. "status light added." },
+    { "1.6.38", "Fix: a party member's Soulstone could "
+      .. "read 'missing' while they held it." },
+    { "1.6.37", "What's-new notes now appear in chat once "
+      .. "per update." },
+    { "1.6.36", "Soul Shards can trim to a cap: tick "
+      .. "'trim' on the Soul Shards row, click the bar "
+      .. "icon." },
+    { "1.6.35", "Fix: Well Fed no longer claims 'no "
+      .. "suitable food' until a /reload." },
+  }
+  local wnParts = {}
+  for _, e in ipairs(WHATS_NEW) do
+    wnParts[#wnParts + 1] = "|cffffd200" .. e[1] .. "|r  " .. e[2]
+  end
+  local wnLabel = MakeWrappedLabel(content.whatsnew,
+    table.concat(wnParts, "\n\n"), 16, -16, INNER_W,
+    "GameFontNormal")
+  wideLabels[#wideLabels + 1] = wnLabel
+  BRM._whatsNewLabel = wnLabel
+  BRM._whatsNewPage = content.whatsnew
+  BRM._whatsNewEntries = WHATS_NEW
 
   LayoutPanel()
   return panel

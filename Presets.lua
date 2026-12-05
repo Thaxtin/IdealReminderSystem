@@ -73,18 +73,17 @@
 BRM = BRM or {}
 BRM.NAME = "IdealReminderSystem"
 BRM.TITLE = "Ideal Reminder System"
-BRM.VERSION = "1.6.39"
--- (1.6.39) The what's-new one-liner for THIS build: printed
+BRM.VERSION = "1.6.40"
+-- (1.6.40) The what's-new one-liner for THIS build: printed
 -- once in chat on the first login after an update (see
 -- BRM.CheckVersionNote in Core.lua) and mirrored at the
 -- top of the About tab's What's New list. One plain
 -- sentence, naming the change and where it lives —
 -- rewritten every build, never accumulated here (the
 -- About list carries the recent history).
-BRM.WHATSNEW = "Priest candle reminders now start at the "
-  .. "right levels, the reminder bar can no longer show "
-  .. "one item while clicking another in combat, and a "
-  .. "Titan Panel status light was added."
+BRM.WHATSNEW = "What's New notes have their own tab now, "
+  .. "and the About page no longer runs under the Close "
+  .. "button."
 
 BRM.Presets = {
   -- ================= Universal (every class) =================

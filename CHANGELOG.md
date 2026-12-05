@@ -1,5 +1,9 @@
 # Ideal Reminder System — Changelog
 
+## 1.6.40
+What's New notes have their own tab now, and the About
+page no longer runs under the Close button.
+
 ## 1.6.39
 Priest candle reminders start at the right levels; the
 reminder bar can no longer show one item and click
