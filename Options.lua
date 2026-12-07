@@ -500,6 +500,16 @@ local function RenderReminders()
       row.maxLabel:SetWidth(40)
       row.maxLabel:SetJustifyH("RIGHT")
       row.maxBox = MakeEdit(row, 46, 400, -22)
+      -- (1.6.44) Two more tenants of the pill slot, on rows
+      -- that never show the pill: the custom buff's item-link
+      -- button (customs carry no castList, so the pill never
+      -- shows for them) and the Firestone / Spellstone row's
+      -- "summon" tick (mirrors the trim tick's geometry; a
+      -- weapon row has no castList either).
+      row.linkBtn = MakeButton(row, "", 168, 18)
+      row.linkBtn:SetPoint("TOPLEFT", row, "TOPLEFT", 292, -22)
+      row.summonCheck = MakeCheck(row, "summon", 292, -21, function() end)
+      row.summonCheck:SetSize(20, 20)
       -- (1.6.28) A thin bright gold hairline under each row:
       -- Jason asked for the ruled-list look from the house
       -- mockup ("thin bright gold lines between each row
@@ -543,7 +553,13 @@ local function RenderReminders()
     -- (1.6.36) The trim row shares its sub line with the
     -- trim controls, so it takes the narrow width too.
     local canTrimRow = rem.canTrim == true and not rem.isCustom
-    row.sub:SetWidth((canPill or canFood or canTrimRow) and 230 or 404)
+    -- (1.6.44) The item-link button and the summon tick
+    -- share the sub's line the same way, so their rows take
+    -- the narrow width too.
+    local canLink = rem.isCustom and rem.kind == "buff"
+    local canSummonRow = not rem.isCustom and rem.stones ~= nil
+    row.sub:SetWidth((canPill or canFood or canTrimRow
+      or canLink or canSummonRow) and 230 or 404)
     -- (1.6.11) An active Feed Pet alert overrides the static
     -- sub-line with the live detail: the mood and its damage
     -- modifier, plus the suggested food's name when the bag
@@ -564,6 +580,24 @@ local function RenderReminders()
           .. (rem.max or 20) .. ".")
       else
         row.sub:SetText("Warns when your count drops low.")
+      end
+    elseif canSummonRow then
+      -- (1.6.44) Short subs, budgeted for the narrow line:
+      -- what the slot's click does, per the tick.
+      if rem.summon ~= false then
+        row.sub:SetText("Click uses a stone, or summons one.")
+      else
+        row.sub:SetText("Click uses a carried stone only.")
+      end
+    elseif canLink then
+      -- (1.6.44) Short subs, budgeted for the narrow line:
+      -- the link state, in the row's own words.
+      if BRM.linkArmedFor == rem.customIndex then
+        row.sub:SetText("Shift+Alt+click the item to link it.")
+      elseif rem.useItemId then
+        row.sub:SetText("Click uses the linked item.")
+      else
+        row.sub:SetText("Warns before it fades.")
       end
     else
       row.sub:SetText(SubTextFor(rem))
@@ -793,6 +827,61 @@ local function RenderReminders()
         row.maxBox:SetScript("OnEditFocusLost", commitMax)
       end
     end
+    -- (1.6.44) Summon tick: only the Firestone / Spellstone
+    -- row (stones preset) ever shows it. Untick = the click
+    -- only ever uses a carried stone; ticked (the shipped
+    -- default) it summons one when the bags hold none.
+    row.summonCheck:SetShown(canSummonRow)
+    if canSummonRow then
+      row.summonCheck:SetChecked(rem.summon ~= false)
+      row.summonCheck:SetScript("OnClick", function(self)
+        local v = self:GetChecked() and true or false
+        cdb.overrides[rem.key] = cdb.overrides[rem.key] or {}
+        cdb.overrides[rem.key].summon = v
+        BRM.Evaluate(); RenderReminders()
+      end)
+    end
+    -- (1.6.44) Item-link button: only custom BUFF rows. No
+    -- link: "Link item" arms the quick-add capture (the
+    -- player then shift+alt+clicks the granting item in
+    -- their bags or on their character — the same gesture
+    -- that adds a custom, intercepted while armed). Linked:
+    -- the button names the item, and clicking clears the
+    -- link. Jason's ruling for gear-granted buffs like his
+    -- Static Barrier head piece: "should work just like
+    -- the trinket."
+    row.linkBtn:SetShown(canLink)
+    if canLink then
+      if BRM.linkArmedFor == rem.customIndex then
+        row.linkBtn:SetText("Linking… click item")
+      elseif rem.useItemId then
+        local nm = (C_Item.GetItemNameByID
+          and C_Item.GetItemNameByID(rem.useItemId))
+          or ("Item " .. rem.useItemId)
+        row.linkBtn:SetText("Item: " .. nm)
+      else
+        row.linkBtn:SetText("Link item")
+      end
+      row.linkBtn:SetScript("OnClick", function()
+        local c = cdb.customs[rem.customIndex]
+        if not c then return end
+        if BRM.linkArmedFor == rem.customIndex then
+          BRM.linkArmedFor = nil
+          BRM.Print("Item link cancelled.")
+        elseif c.useItemId then
+          c.useItemId = nil
+          BRM.Print("Item link cleared for "
+            .. (rem.label or rem.name or "custom") .. ".")
+          BRM.Evaluate()
+        else
+          BRM.linkArmedFor = rem.customIndex
+          BRM.Print("Now shift+alt+click the item that grants "
+            .. (rem.label or rem.name or "this buff")
+            .. " — in your bags or on your character.")
+        end
+        RenderReminders()
+      end)
+    end
     -- Food button (1.6.0): only the Well Fed preset row — shows
     -- the current choice ("Food: Auto" or the pinned food's
     -- name) and opens the picker menu. (canFood computed with
@@ -984,6 +1073,12 @@ end
 
 local buffList, learnStatus, pendingText
 BRM.learnArmed = false
+-- (1.6.44) The custom index whose item link is being
+-- captured by the quick-add gesture, or nil. Armed from a
+-- custom buff row's "Link item" button; the next
+-- shift+alt+click on an item completes the link instead of
+-- adding a custom (see QuickAddItem below).
+BRM.linkArmedFor = nil
 BRM.pendingCapture = nil
 local lastAuraIds = {}
 
@@ -1242,6 +1337,40 @@ local function AddCustomItem(itemId, name, icon, mode)
   BRM.Evaluate()
 end
 BRM.AddCustomItem = AddCustomItem
+
+-- (1.6.44) Complete an armed item link: the quick-add
+-- gesture landed on an item while a custom buff row was
+-- waiting for its granting item. Validates the custom is
+-- still there and still a buff (the player may have
+-- deleted it mid-gesture), then stores the item on it —
+-- ConfigureCast's custom-link arm does the rest.
+local function CompleteItemLink(itemId, name)
+  local idx = BRM.linkArmedFor
+  BRM.linkArmedFor = nil
+  local c = idx and BRM.CharDB().customs[idx]
+  if not c or c.kind ~= "buff" then
+    BRM.Print("That reminder is gone — link cancelled.")
+    RenderReminders()
+    return
+  end
+  c.useItemId = itemId
+  BRM.Print("Linked " .. name .. " to "
+    .. (c.label or c.name or "custom")
+    .. " — its reminder click will use the item.")
+  BRM.Evaluate()
+  RenderReminders()
+end
+
+-- (1.6.44) The quick-add handlers' shared tail: while a
+-- link capture is armed, the gesture completes the link;
+-- otherwise it adds a custom item, exactly as before.
+local function QuickAddItem(itemId, name, icon)
+  if BRM.linkArmedFor then
+    CompleteItemLink(itemId, name)
+  else
+    AddCustomItem(itemId, name, icon, "low")
+  end
+end
 
 local function RenderAddItem()
   itemList.data = BagItems()
@@ -1623,7 +1752,7 @@ local function OnBagButtonClick(btn, button)
     or (C_Item and C_Item.GetItemNameByID
         and C_Item.GetItemNameByID(info.itemID))
     or ("Item " .. info.itemID)
-  AddCustomItem(info.itemID, name, info.iconFileID, "low")
+  QuickAddItem(info.itemID, name, info.iconFileID)
 end
 
 -- (1.6.31) The character-sheet surface — Jason asked for
@@ -1667,7 +1796,7 @@ local function OnPaperDollButtonClick(btn, button)
     local okI, ic = pcall(C_Item.GetItemIconByID, itemID)
     if okI then icon = QAUsableNumber(ic) end
   end
-  AddCustomItem(itemID, name, icon, "low")
+  QuickAddItem(itemID, name, icon)
 end
 
 local function HookQuickAdd(btn, handler)
@@ -2635,6 +2764,14 @@ local function BuildPanel()
   -- so the three never drift. Rendered IDLE-style: gold
   -- version, entry text, a blank line between entries.
   local WHATS_NEW = {
+    { "1.6.44", "New: reminder clicks do more — the "
+      .. "Healthstone and Soulstone reminders conjure on "
+      .. "click, Firestone / Spellstone uses a carried "
+      .. "stone or summons one, a Hunter's pet reminder "
+      .. "calls or revives the pet, and a custom buff can "
+      .. "be linked to an item so its click uses that "
+      .. "item. A custom reminder whose buff is not a "
+      .. "spell you know no longer promises a cast." },
     { "1.6.43", "New: you can hide the minimap button "
       .. "— untick 'Show the minimap button' in "
       .. "Settings; /irs still opens the panel." },
@@ -2653,8 +2790,6 @@ local function BuildPanel()
       .. "right levels; the bar can no longer show one "
       .. "item and click another in combat; Titan Panel "
       .. "status light added." },
-    { "1.6.38", "Fix: a party member's Soulstone could "
-      .. "read 'missing' while they held it." },
   }
   local wnParts = {}
   for _, e in ipairs(WHATS_NEW) do

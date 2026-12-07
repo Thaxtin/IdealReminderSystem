@@ -69,21 +69,41 @@
 --            ever; bag carried, a normal buff reminder from
 --            login. Camp Benefits deliberately does NOT set it:
 --            it alerts regardless of kit carriage.
+--   cast     (1.6.44) a spell the slot's click casts when no
+--            castList/spells resolution produced one — the
+--            conjures: war_healthstone (item kind) and
+--            war_soulstone (partybuff kind) create their
+--            tracked thing on click. A conjure arms NO unit
+--            attribute: it targets nothing.
+--   stones   (1.6.44, war_weapon only) the weapon-stone apply
+--            flow: a list of { create = <spell name> } in
+--            preference order. The slot's click uses a carried
+--            stone (found by name in the bags) and opens the
+--            character window; with none carried it casts the
+--            create spell when `summon` allows.
+--   summon   (1.6.44) the click-to-summon tick's preset
+--            default (per-character override key "summon");
+--            war_weapon ships it ON.
 
 BRM = BRM or {}
 BRM.NAME = "IdealReminderSystem"
 BRM.TITLE = "Ideal Reminder System"
-BRM.VERSION = "1.6.43"
--- (1.6.43) The what's-new one-liner for THIS build: printed
+BRM.VERSION = "1.6.44"
+-- (1.6.44) The what's-new one-liner for THIS build: printed
 -- once in chat on the first login after an update (see
 -- BRM.CheckVersionNote in Core.lua) and mirrored at the
 -- top of the About tab's What's New list. One plain
 -- sentence, naming the change and where it lives —
 -- rewritten every build, never accumulated here (the
 -- About list carries the recent history).
-BRM.WHATSNEW = "New: you can hide the minimap button "
-  .. "— untick 'Show the minimap button' in Settings; "
-  .. "/irs still opens the panel."
+BRM.WHATSNEW = "New: reminder clicks do more — the "
+  .. "Healthstone and Soulstone reminders conjure on "
+  .. "click, Firestone / Spellstone uses a carried stone "
+  .. "or summons one, a Hunter's pet reminder calls or "
+  .. "revives the pet, and a custom buff can be linked "
+  .. "to an item so its click uses that item. A custom "
+  .. "reminder whose buff is not a spell you know no "
+  .. "longer promises a cast."
 
 BRM.Presets = {
   -- ================= Universal (every class) =================
@@ -329,7 +349,15 @@ BRM.Presets = {
     -- (1.6.33) Learn-gate: silent until Create Soulstone is known
     -- (Forever: one spell, five ranks, from level 18). Ungated,
     -- this nagged from level 1 — John's level 8 report.
-    requiresSpell = "Create Soulstone" },
+    requiresSpell = "Create Soulstone",
+    -- (1.6.44) Click-to-create: the slot's click conjures a
+    -- fresh stone (ConfigureCast's rem.cast path). Deliberately
+    -- NO spells list here: on a partybuff preset the spells
+    -- field feeds the aura-ID matching (RemIDSet) that the
+    -- 1.6.38 party scan depends on, and the create spell's IDs
+    -- are not the aura's — the name cast lands the top rank
+    -- by the client's own multi-rank rule.
+    cast = "Create Soulstone" },
   { key = "war_weapon", class = "WARLOCK", kind = "weapon", hand = "main",
     -- (1.6.33) Label leads with the stones themselves: as "Weapon
     -- Enchant (Firestone/Spellstone)" John could not find this row
@@ -342,7 +370,23 @@ BRM.Presets = {
     -- listings, cross-checked on Wowhead Forever (spell=6366).
     -- Without any icon data this preset's alert fell through to
     -- the question-mark fallback in Jason's 1.4.2 test.
-    spells = { 6366, 17951, 17952, 17953 } },
+    spells = { 6366, 17951, 17952, 17953 },
+    -- (1.6.44) The apply flow (Jason, 2026-12-06): the slot's
+    -- click USES a carried stone and opens the character
+    -- window; with no stone carried it summons one first when
+    -- the row's "summon" tick is on (the tick defaults ON —
+    -- the enchant lasts two hours and most warlocks do not
+    -- tote a stone around; the trigger stays the ENCHANT,
+    -- never the bag). `stones` lists the create spells in
+    -- preference order (Firestone first — the default stone);
+    -- the stones themselves are found in the bags BY NAME
+    -- (Core's RefreshStones), so no stone item IDs are
+    -- assumed. Create Spellstone is Forever's shadow mirror
+    -- of the Firestone (trainer-verified, Jason's screenshot
+    -- 2026-12-06: weapon enchant, Rank 1 at level 36).
+    stones = { { create = "Create Firestone" },
+               { create = "Create Spellstone" } },
+    summon = true },
   { key = "war_healthstone", class = "WARLOCK", kind = "item", label = "Healthstone",
     -- 5512 Minor, 5511 Lesser, 5509 Greater confirmed in Forever records;
     -- 5510 (plain) and 9421 (Major) are Classic-era IDs, included so the
@@ -352,8 +396,18 @@ BRM.Presets = {
     -- (Forever: one spell, five ranks, from level 10) — before
     -- that the item cannot exist in the bags at all, and the
     -- reminder only nagged (John's level 8 report).
+    -- (1.6.44) Click-to-create: the slot's click casts Create
+    -- Healthstone (ConfigureCast's item-kind cast path). The
+    -- spells list is the create spell's rank IDs, lowest first
+    -- (6201 is the Forever-verified rank; the rest are the
+    -- classic rank IDs, included so the resolver picks the
+    -- HIGHEST rank known — an ID this client does not have
+    -- simply never resolves, and the name cast lands the top
+    -- rank regardless).
     items = { 5512, 5511, 5510, 5509, 9421 }, min = 1,
-    requiresSpell = "Create Healthstone" },
+    requiresSpell = "Create Healthstone",
+    cast = "Create Healthstone",
+    spells = { 6201, 6202, 5699, 11729, 11730 } },
   { key = "war_shards", class = "WARLOCK", kind = "item", label = "Soul Shards",
     -- (1.6.33) Learn-gate: shards come from Drain Soul; silent
     -- until it is known.

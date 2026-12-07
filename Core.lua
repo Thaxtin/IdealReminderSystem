@@ -30,8 +30,20 @@ local function SanitizeCharDB(db)
   end
   if type(db.customs) ~= "table" then db.customs = {} end
   for i = #db.customs, 1, -1 do
-    if type(db.customs[i]) ~= "table" then table.remove(db.customs, i) end
+    if type(db.customs[i]) ~= "table" then
+      table.remove(db.customs, i)
+    elseif type(db.customs[i].useItemId) ~= "number" then
+      -- (1.6.44) A custom buff's linked item (the click uses
+      -- it): numbers only, anything else is dropped here so
+      -- a damaged file can never arm a nonsense item.
+      db.customs[i].useItemId = nil
+    end
   end
+  -- (1.6.44) The weapon stone the player last used or
+  -- summoned through the Firestone / Spellstone slot —
+  -- the summon choice when no stone is carried (see
+  -- RefreshStones). A create-spell name, or nothing.
+  if type(db.lastStone) ~= "string" then db.lastStone = nil end
   -- (1.6.3, Fault 2) Aura spell IDs learned from the player's own
   -- timed auras (see FindAuraForRem): [reminderKey] = { [spellId]
   -- = true }. Forever re-IDs some buffs, so a genuine aura can
@@ -481,6 +493,8 @@ local Engine = {
   petFoodSuggestion = nil,    -- best carried food the current pet eats, resolved with the bag slice (1.6.11)
   petFoodKnown = false,       -- true only when the diet read AND the bag scan both succeeded (1.6.11)
   armedItem = {},             -- [reminderKey] = itemId a click will actually use; only ever written out of combat (1.6.0)
+  stoneCache = nil,           -- best carried weapon stones by create spell, + the pick (1.6.44)
+  armedStone = nil,           -- the stone entry a weapon click will use; only ever written out of combat (1.6.44)
   weaponCache = {},           -- [hand] = { equipped=, has=, readable=, expireAt= }
   partyResult = {},           -- [reminderKey] = last party scan result (1.3.0)
   wellFedIcon = nil,
@@ -650,6 +664,11 @@ local function GetEffectiveReminders()
       -- only an explicit tick (ov.trim == true) arms it.
       rem.max = ov.max or p.max
       rem.trim = ov.trim == true
+      -- (1.6.44) The Firestone / Spellstone click-to-summon
+      -- tick: the per-character override wins when set, the
+      -- preset's own default (ON for war_weapon) otherwise.
+      rem.summon = ov.summon
+      if rem.summon == nil then rem.summon = p.summon end
       rem.threshold = ov.threshold or p.threshold or 30
       rem.pinFood = ov.pinFood
       list[#list + 1] = rem
@@ -1173,6 +1192,7 @@ local function RefreshUseItems()
   end
 end
 
+
 -- Food CANDIDATE classification, the GetItemInfoInstant pattern
 -- the fishing-pole guard already uses on this client (and Dyre's
 -- Consumables bar uses for ammo): it returns NUMERIC class/subclass
@@ -1213,6 +1233,76 @@ local function ItemLevels(itemID)
   end
   return minLevel or 0, itemLevel or 0
 end
+-- (1.6.44) Weapon stones for the Firestone / Spellstone
+-- apply flow. The stones are found in the bags BY NAME —
+-- any rank of either stone, matched on the name's tail
+-- ("Firestone" / "Spellstone", the preset header's own
+-- matched-by-name rule) — so no stone item IDs are
+-- assumed and Forever's IDs, whatever they are, work.
+-- Within a type the best rank wins (highest required
+-- level, then item level — the ItemLevels read the food
+-- ranking already uses). The PICK across types follows
+-- Jason's design point (2026-12-06): a carried stone
+-- always wins over summoning; between the two types the
+-- stone the player last used or summoned through the
+-- slot (CharDB lastStone) wins when carried, else the
+-- higher rank, else the Firestone. Refreshed on the
+-- bag-slice rhythm, never on the ticker.
+local function RefreshStones()
+  Engine.stoneCache = nil
+  if not (C_Container and C_Container.GetContainerNumSlots) then
+    return
+  end
+  local best = {}
+  for bag = 0, 4 do
+    local slots = C_Container.GetContainerNumSlots(bag) or 0
+    for slot = 1, slots do
+      local info = C_Container.GetContainerItemInfo(bag, slot)
+      if info and info.itemID then
+        local name = info.itemName
+          or (C_Item and C_Item.GetItemNameByID
+              and C_Item.GetItemNameByID(info.itemID))
+        if type(name) == "string" then
+          local create = nil
+          if name:sub(-10) == "Spellstone" then
+            create = "Create Spellstone"
+          elseif name:sub(-9) == "Firestone" then
+            create = "Create Firestone"
+          end
+          if create then
+            local minLevel, itemLevel = ItemLevels(info.itemID)
+            local cur = best[create]
+            if not cur or minLevel > cur.minLevel
+               or (minLevel == cur.minLevel
+                   and itemLevel > cur.itemLevel) then
+              best[create] = {
+                itemId = info.itemID, name = name,
+                create = create, minLevel = minLevel,
+                itemLevel = itemLevel,
+              }
+            end
+          end
+        end
+      end
+    end
+  end
+  local last = CharDB().lastStone
+  local pick = (last and best[last]) or nil
+  if not pick then
+    for _, create in ipairs({ "Create Firestone",
+        "Create Spellstone" }) do
+      local e = best[create]
+      if e and (not pick or e.minLevel > pick.minLevel) then
+        pick = e
+      end
+    end
+  end
+  if pick then
+    Engine.stoneCache = { pick = pick, byCreate = best }
+  end
+end
+BRM.RefreshStones = RefreshStones
+
 
 -- (1.6.2) Food tiers, from the item's own tooltip text, read once
 -- per distinct item per session through a hidden scanning
@@ -1871,7 +1961,7 @@ local function Rebuild()
       if rem.castList and not FirstKnownSpell(rem) then gated = true end
       if not gated then
         local state, remaining, extra, aura, holderUnit, emergencyInfo,
-          petMood, petMoodPct
+          petMood, petMoodPct, petDead
         if rem.kind == "buff" and rem.scope ~= "party" then
           state, remaining, aura = BuffState(rem, Engine.playerAuras)
         elseif rem.kind == "emergency" then
@@ -1891,6 +1981,12 @@ local function Rebuild()
             state = nil
           else
             state = "missing"
+            -- (1.6.44) Dead-but-present is a different fix
+            -- from not-out-at-all: the Hunter pet click arms
+            -- Revive Pet for the corpse, Call Pet otherwise
+            -- (ConfigureCast's pet branch reads this field).
+            petDead = UnitExists("pet")
+              and UnitIsDead("pet") or nil
           end
         elseif rem.kind == "petfeed" then
           -- (1.6.11) Read live in Rebuild like pet presence
@@ -2026,6 +2122,23 @@ local function Rebuild()
             end
             alert.useArmedId = Engine.armedItem[rem.key]
           end
+          if petDead then alert.petDead = true end
+          if rem.stones then
+            -- (1.6.44) The weapon-stone apply flow: the
+            -- carried stone the click will use rides the
+            -- alert, armed out of combat only — the same
+            -- rule as the emergency / use-item slots above,
+            -- so a mid-combat bag change never re-points a
+            -- protected click.
+            if Engine.stoneCache then
+              if not InCombatLockdown() then
+                Engine.armedStone = Engine.stoneCache.pick
+              end
+            elseif not InCombatLockdown() then
+              Engine.armedStone = nil
+            end
+            alert.stoneArmed = Engine.armedStone
+          end
           alerts[#alerts + 1] = alert
           activeNow[rem.key] = true
           -- Sound once, when an alert first appears (buff dropped/low).
@@ -2059,6 +2172,7 @@ local function FullEvaluate()
   RefreshEmergency()
   RefreshFood()
   RefreshUseItems()
+  RefreshStones()
   RefreshPetFood()
   RefreshParty()
   Rebuild()
@@ -2085,6 +2199,24 @@ local castDirty = false
 -- plain words, the alternatives line in the preset's own terms,
 -- then what a left click does. Ends with the move hint so the
 -- right-click-drag gesture is discoverable from the bar itself.
+-- (1.6.44) Open the character window for the weapon-stone
+-- apply flow: after the slot's click uses a carried stone,
+-- the stone sits on the cursor and the player clicks their
+-- weapon — the window needs to be up for that click, and
+-- opening it is the addon's half of the flow. A no-op when
+-- the window is already shown (the click hook fires on the
+-- press and the release). ToggleCharacter is a plain UI
+-- call, legal from the click's own event.
+function BRM.OpenCharacterWindow()
+  if CharacterFrame and CharacterFrame.IsShown
+     and CharacterFrame:IsShown() then
+    return
+  end
+  if ToggleCharacter then
+    pcall(ToggleCharacter, "PaperDollFrame")
+  end
+end
+
 local function SlotTooltip(self)
   local alert = self.alert
   if not alert then return end
@@ -2195,6 +2327,21 @@ local function SlotTooltip(self)
     GameTooltip:AddLine((rem.useItemWhat or "Granting item")
       .. " not in bags", 1, 0.82, 0.4)
   end
+  if rem.isCustom and rem.useItemId and not self.castText then
+    -- (1.6.44) The custom's linked item is not carried (or
+    -- casts are off): the slot stays unarmed and the tooltip
+    -- names what's missing — the same honesty as the
+    -- use-item line above. Gated on castText being absent
+    -- so it can never contradict an armed click line.
+    local carried = C_Item and C_Item.GetItemCount
+      and (C_Item.GetItemCount(rem.useItemId, false) or 0) > 0
+    if not carried then
+      local nm = C_Item.GetItemNameByID
+        and C_Item.GetItemNameByID(rem.useItemId)
+      GameTooltip:AddLine("Linked item (" .. (nm or "item")
+        .. ") not carried", 1, 0.82, 0.4)
+    end
+  end
   if self.trimKey and not staleClick then
     -- (1.6.36) The trim slot's click line: it deletes, it
     -- does not cast, and the tooltip must not pretend
@@ -2215,7 +2362,14 @@ local function SlotTooltip(self)
     end
   elseif (self.combatDeferred or staleClick) and (rem.castList or rem.spells or rem.itemId
       or rem.kind == "emergency" or rem.key == "wellfed" or rem.useItem
-      or (rem.isCustom and rem.name)) then
+      or rem.stones or rem.cast
+      or (rem.kind == "pet" and rem.class == "HUNTER")
+      or (rem.isCustom and (rem.useItemId
+          or (rem.name and BRM.SpellKnownByName(rem.name))))) then
+    -- (1.6.44) The custom clause is tightened to match the
+    -- lie fix: a custom whose name is not a known spell no
+    -- longer gets even the deferred promise — there is no
+    -- click coming after combat either.
     GameTooltip:AddLine("Becomes clickable after combat", 1, 0.82, 0.4)
   end
   GameTooltip:AddLine("Right-click and drag to move", 0.6, 0.6, 0.6)
@@ -2349,6 +2503,19 @@ local function MakeDisplay()
          and self.alert and self.alert.rem then
         BRM.TrimOneShard(self.alert.rem)
       end
+      -- (1.6.44) Weapon-stone clicks: remember which stone
+      -- the slot served (the summon choice next time), and
+      -- when the click USED a carried stone, open the
+      -- character window in the same click so the player
+      -- clicks their weapon to apply it — the flow Jason
+      -- asked for (2026-12-06). The hook only observes;
+      -- the use itself is the slot's secure item action.
+      -- The hook fires on the press and the release; the
+      -- window-open is idempotent, so firing twice is fine.
+      if button == "LeftButton" and self.stoneType then
+        CharDB().lastStone = self.stoneType
+        if self.stoneUse then BRM.OpenCharacterWindow() end
+      end
     end)
     -- Tooltip (1.4.1): 1.4.0's slots had no OnEnter at all, so a
     -- hover showed nothing — not even the reminder's name. The text
@@ -2445,6 +2612,10 @@ local function ConfigureCast(slot, alert)
   slot.castText, slot.castVerb = nil, nil
   slot.combatDeferred = false
   slot.trimKey = nil
+  -- (1.6.44) The weapon-stone click bookkeeping (the slot's
+  -- OnClick hook reads these: which create spell the click
+  -- served, and whether it used a carried stone).
+  slot.stoneUse, slot.stoneType = nil, nil
   -- (1.6.39) Which reminder this slot's click state belongs
   -- to. The tooltip checks it before promising any click
   -- action, so a slot can never advertise another
@@ -2500,18 +2671,56 @@ local function ConfigureCast(slot, alert)
     end
   elseif rem.kind == "buff" or rem.kind == "partybuff" then
     local spell = BRM.ResolveCastSpell(rem)
-    if not spell and rem.isCustom and rem.name then spell = rem.name end
-    if not spell and rem.cast then spell = rem.cast end
+    -- (1.6.44) The custom name-fallback arms ONLY when the
+    -- player actually knows a spell of that name. A custom
+    -- tracks a buff by the name the player typed; when the
+    -- buff is granted by gear there is often no such spell
+    -- at all (Jason's Static Barrier, from an equipped head
+    -- piece, 2026-12-06) and the old fallback promised
+    -- "Click to cast <name>" for a cast that could never
+    -- happen. Unknown name: fall through to the item arms
+    -- below, or stay view-only.
+    if not spell and rem.isCustom and rem.name
+       and BRM.SpellKnownByName(rem.name) then
+      spell = rem.name
+    end
+    -- (1.6.44) A conjure (rem.cast — Create Healthstone /
+    -- Create Soulstone) is not a unit-targeted cast: it
+    -- arms no unit attribute, where a buff cast aims at
+    -- the holder / the player.
+    local conjure = false
+    if not spell and rem.cast then
+      spell = rem.cast
+      conjure = true
+    end
     if spell then
       slot:SetAttribute("type1", "spell")
       slot:SetAttribute("spell1", spell)
-      if rem.kind == "partybuff" or rem.scope == "party" then
+      if conjure then
+        -- no unit1: a conjure targets nothing
+      elseif rem.kind == "partybuff" or rem.scope == "party" then
         slot:SetAttribute("unit1", alert.holderUnit or "player")
       else
         slot:SetAttribute("unit1", "player")
       end
       slot.castText = BRM.SpellDisplayName(spell)
       slot.castVerb = "cast"
+    elseif rem.isCustom and rem.useItemId then
+      -- (1.6.44) The custom's linked item (Jason's "should
+      -- work just like the trinket" ruling for the Static
+      -- Barrier head piece): the player linked the granting
+      -- item once in the custom's options; while it is
+      -- carried (equipped counts) and no known spell
+      -- resolved above, the click USES it.
+      local carried = C_Item and C_Item.GetItemCount
+        and (C_Item.GetItemCount(rem.useItemId, false) or 0) > 0
+      local name = carried and C_Item.GetItemNameByID
+        and C_Item.GetItemNameByID(rem.useItemId)
+      if name then
+        slot:SetAttribute("type1", "item")
+        slot:SetAttribute("item1", name)
+        slot.castText, slot.castVerb = name, "use"
+      end
     elseif alert.useArmedId then
       -- (1.6.2) No castable spell resolved, but the preset
       -- declares a granting item (useItem — Sleeping Bag,
@@ -2527,12 +2736,81 @@ local function ConfigureCast(slot, alert)
         slot.castText, slot.castVerb = name, "use"
       end
     end
+  elseif rem.kind == "item" and (rem.cast or rem.spells) then
+    -- (1.6.44) Click-to-create on an item reminder (the
+    -- Healthstone): the click conjures a fresh one. The
+    -- resolver walks the create spell's rank IDs and names
+    -- the HIGHEST rank known; the bare cast name is the
+    -- fallback, and a name cast lands the top rank by the
+    -- client's own multi-rank rule.
+    local spell = BRM.ResolveCastSpell(rem)
+    if not spell and rem.cast
+       and BRM.SpellKnownByName(rem.cast) then
+      spell = rem.cast
+    end
+    if spell then
+      slot:SetAttribute("type1", "spell")
+      slot:SetAttribute("spell1", spell)
+      slot.castText = BRM.SpellDisplayName(spell)
+      slot.castVerb = "cast"
+    end
   elseif rem.kind == "item" and rem.itemId then
     local name = C_Item.GetItemNameByID and C_Item.GetItemNameByID(rem.itemId)
     if name then
       slot:SetAttribute("type1", "item")
       slot:SetAttribute("item1", name)
       slot.castText, slot.castVerb = name, "use"
+    end
+  elseif rem.kind == "weapon" and rem.stones then
+    -- (1.6.44) The Firestone / Spellstone apply flow: a
+    -- carried stone is USED (the slot's OnClick hook then
+    -- opens the character window in the same click, so the
+    -- player clicks their weapon — the weapon click itself
+    -- stays the player's; addons cannot click a weapon for
+    -- them). With no stone carried, the click SUMMONS one
+    -- when the row's tick is on: the stone whose enchant
+    -- the weapon last carried (CharDB lastStone) when its
+    -- create spell is known, else the first known create
+    -- in the preset's preference order.
+    if alert.stoneArmed then
+      slot:SetAttribute("type1", "item")
+      slot:SetAttribute("item1", alert.stoneArmed.name)
+      slot.castText, slot.castVerb = alert.stoneArmed.name, "use"
+      slot.stoneUse = true
+      slot.stoneType = alert.stoneArmed.create
+    elseif rem.summon ~= false then
+      local spell = nil
+      local last = CharDB().lastStone
+      if last and BRM.SpellKnownByName(last) then spell = last end
+      if not spell then
+        for _, s in ipairs(rem.stones) do
+          if BRM.SpellKnownByName(s.create) then
+            spell = s.create
+            break
+          end
+        end
+      end
+      if spell then
+        slot:SetAttribute("type1", "spell")
+        slot:SetAttribute("spell1", spell)
+        slot.castText = BRM.SpellDisplayName(spell)
+        slot.castVerb = "cast"
+        slot.stoneType = spell
+      end
+    end
+  elseif rem.kind == "pet" and rem.class == "HUNTER" then
+    -- (1.6.44) The Hunter pet click (spec 3b): a dead pet
+    -- is revived, a live-but-absent pet is called. Armed
+    -- only when the player knows the spell. The WARLOCK
+    -- pet deliberately gets no branch here: its re-summon
+    -- piece waits on the live summon-readability proof and
+    -- ships in a later build.
+    local spell = alert.petDead and "Revive Pet" or "Call Pet"
+    if BRM.SpellKnownByName(spell) then
+      slot:SetAttribute("type1", "spell")
+      slot:SetAttribute("spell1", spell)
+      slot.castText = BRM.SpellDisplayName(spell)
+      slot.castVerb = "cast"
     end
   end
 end
@@ -2878,6 +3156,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     RefreshEmergency()
     RefreshFood()
     RefreshUseItems()
+    RefreshStones()
     RefreshPetFood()
     -- (1.6.39) A bar drag stopped by combat start finishes
     -- its stop here, now that the call is legal again.
@@ -2919,6 +3198,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     RefreshEmergency()
     RefreshFood()
     RefreshUseItems()
+    RefreshStones()
     -- (1.6.11) The pet-food suggestion is a bag slice too: a
     -- looted haunch or a fed stack changes what Feed Pet
     -- should name.

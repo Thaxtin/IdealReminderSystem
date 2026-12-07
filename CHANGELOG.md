@@ -1,5 +1,14 @@
 # Ideal Reminder System — Changelog
 
+## 1.6.44
+New: reminder clicks do more — the Healthstone and
+Soulstone reminders conjure on click, Firestone /
+Spellstone uses a carried stone or summons one, a
+Hunter's pet reminder calls or revives the pet, and a
+custom buff can be linked to an item so its click uses
+that item. A custom reminder whose buff is not a spell
+you know no longer promises a cast.
+
 ## 1.6.43
 New: you can hide the minimap button — untick "Show
 the minimap button" in Settings; /irs still opens the
