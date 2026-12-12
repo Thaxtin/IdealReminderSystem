@@ -78,9 +78,11 @@
 --   stones   (1.6.44, war_weapon only) the weapon-stone apply
 --            flow: a list of { create = <spell name> } in
 --            preference order. The slot's click uses a carried
---            stone (found by name in the bags) and opens the
---            character window; with none carried it casts the
---            create spell when `summon` allows.
+--            stone (found by name in the bags); with none
+--            carried it casts the create spell when `summon`
+--            allows. (1.6.46: the click no longer opens the
+--            character window — the addon opening it tainted
+--            Blizzard's status-text code on this client.)
 --   summon   (1.6.44) the click-to-summon tick's preset
 --            default (per-character override key "summon");
 --            war_weapon ships it ON.
@@ -88,26 +90,23 @@
 BRM = BRM or {}
 BRM.NAME = "IdealReminderSystem"
 BRM.TITLE = "Ideal Reminder System"
--- (Shipping build: the version here and in the .toc is
--- the clean release number. A build out for live testing
--- carries a test marker in the version instead, so it
--- can never be mistaken for the shipped build in game.)
-BRM.VERSION = "1.6.45"
--- (1.6.45) The what's-new one-liner for THIS build: printed
+-- (Shipping build: the clean release number. The test
+-- build carried Jason's T marker while it was out for
+-- live testing, so it could never be mistaken for the
+-- shipped build in game; the marker drops here.)
+BRM.VERSION = "1.6.46"
+-- (1.6.46) The what's-new one-liner for THIS build: printed
 -- once in chat on the first login after an update (see
 -- BRM.CheckVersionNote in Core.lua) and mirrored at the
 -- top of the About tab's What's New list. One plain
 -- sentence, naming the change and where it lives —
 -- rewritten every build, never accumulated here (the
 -- About list carries the recent history).
-BRM.WHATSNEW = "New: tracking a buff that comes from an "
-  .. "item got easier — Shift+Alt+click the buff on you "
-  .. "and, when it isn't a spell you know and the buff is "
-  .. "your own, the addon asks you to Shift+Alt+click the "
-  .. "item it comes from; the reminder's click then uses "
-  .. "that item. The note's × closes it without linking. "
-  .. "The Link item button on the Reminders tab still "
-  .. "links one later."
+BRM.WHATSNEW = "Fix: clicking the Firestone / Spellstone "
+  .. "reminder no longer opens your character window — "
+  .. "on this client that was causing errors in the "
+  .. "game's own health text. The click still uses the "
+  .. "stone; open the window with C as usual."
 
 BRM.Presets = {
   -- ================= Universal (every class) =================
@@ -376,8 +375,10 @@ BRM.Presets = {
     -- the question-mark fallback in Jason's 1.4.2 test.
     spells = { 6366, 17951, 17952, 17953 },
     -- (1.6.44) The apply flow (Jason, 2026-12-06): the slot's
-    -- click USES a carried stone and opens the character
-    -- window; with no stone carried it summons one first when
+    -- click USES a carried stone (1.6.46: the click no longer
+    -- opens the character window — see Core's note at the old
+    -- OpenCharacterWindow site); with no stone carried it
+    -- summons one first when
     -- the row's "summon" tick is on (the tick defaults ON —
     -- the enchant lasts two hours and most warlocks do not
     -- tote a stone around; the trigger stays the ENCHANT,

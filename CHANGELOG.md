@@ -1,5 +1,12 @@
 # Ideal Reminder System — Changelog
 
+## 1.6.46
+Fix: clicking the Firestone / Spellstone reminder no
+longer opens your character window — on this client
+that was causing errors in the game's own health text.
+The click still uses the stone; open the window with
+C as usual.
+
 ## 1.6.45
 New: tracking a buff that comes from an item got
 easier — Shift+Alt+click the buff on you and, when it

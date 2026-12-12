@@ -2199,23 +2199,15 @@ local castDirty = false
 -- plain words, the alternatives line in the preset's own terms,
 -- then what a left click does. Ends with the move hint so the
 -- right-click-drag gesture is discoverable from the bar itself.
--- (1.6.44) Open the character window for the weapon-stone
--- apply flow: after the slot's click uses a carried stone,
--- the stone sits on the cursor and the player clicks their
--- weapon — the window needs to be up for that click, and
--- opening it is the addon's half of the flow. A no-op when
--- the window is already shown (the click hook fires on the
--- press and the release). ToggleCharacter is a plain UI
--- call, legal from the click's own event.
-function BRM.OpenCharacterWindow()
-  if CharacterFrame and CharacterFrame.IsShown
-     and CharacterFrame:IsShown() then
-    return
-  end
-  if ToggleCharacter then
-    pcall(ToggleCharacter, "PaperDollFrame")
-  end
-end
+-- (1.6.46) The character window is NOT opened for the
+-- weapon-stone flow any more. 1.6.44 opened it from the
+-- slot click (BRM.OpenCharacterWindow, ToggleCharacter);
+-- on this client an addon-opened panel taints Blizzard's
+-- own status-text code, which then throws "attempt to
+-- compare a secret number value" on every health change
+-- for the rest of the session (Jason, live, 2026-12-12).
+-- The click still uses the stone; the player opens the
+-- window with C, untainted.
 
 local function SlotTooltip(self)
   local alert = self.alert
@@ -2504,17 +2496,14 @@ local function MakeDisplay()
         BRM.TrimOneShard(self.alert.rem)
       end
       -- (1.6.44) Weapon-stone clicks: remember which stone
-      -- the slot served (the summon choice next time), and
-      -- when the click USED a carried stone, open the
-      -- character window in the same click so the player
-      -- clicks their weapon to apply it — the flow Jason
-      -- asked for (2026-12-06). The hook only observes;
-      -- the use itself is the slot's secure item action.
-      -- The hook fires on the press and the release; the
-      -- window-open is idempotent, so firing twice is fine.
+      -- the slot served (the summon choice next time). The
+      -- hook only observes; the use itself is the slot's
+      -- secure item action. (1.6.46: the character window
+      -- is no longer opened here — see the note at the old
+      -- OpenCharacterWindow site. The player opens it with
+      -- C and clicks their weapon to apply the stone.)
       if button == "LeftButton" and self.stoneType then
         CharDB().lastStone = self.stoneType
-        if self.stoneUse then BRM.OpenCharacterWindow() end
       end
     end)
     -- Tooltip (1.4.1): 1.4.0's slots had no OnEnter at all, so a
@@ -2763,11 +2752,12 @@ local function ConfigureCast(slot, alert)
     end
   elseif rem.kind == "weapon" and rem.stones then
     -- (1.6.44) The Firestone / Spellstone apply flow: a
-    -- carried stone is USED (the slot's OnClick hook then
-    -- opens the character window in the same click, so the
-    -- player clicks their weapon — the weapon click itself
-    -- stays the player's; addons cannot click a weapon for
-    -- them). With no stone carried, the click SUMMONS one
+    -- carried stone is USED (the stone lands on the cursor
+    -- and the player clicks their weapon in the character
+    -- window they open themselves — the weapon click stays
+    -- the player's; addons cannot click a weapon for them,
+    -- and since 1.6.46 the addon does not open the window
+    -- either). With no stone carried, the click SUMMONS one
     -- when the row's tick is on: the stone whose enchant
     -- the weapon last carried (CharDB lastStone) when its
     -- create spell is known, else the first known create

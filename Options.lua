@@ -2253,6 +2253,24 @@ local function LayoutPanel()
   end
 end
 
+-- (1.6.46, HQ rider from the 1.6.45 gate) The panel
+-- header's version comes from the .toc via
+-- GetAddOnMetadata — the .toc is the single source for
+-- the build number — falling back to BRM.VERSION if the
+-- metadata read is unavailable or empty. Same guarded
+-- pattern as Titan.lua's registry version.
+local function HeaderVersion()
+  local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata)
+    or _G.GetAddOnMetadata
+  if getMeta then
+    local ok, v = pcall(getMeta, BRM.NAME, "Version")
+    if ok and type(v) == "string" and v ~= "" then
+      return v
+    end
+  end
+  return BRM.VERSION
+end
+
 local function BuildPanel()
   if panel then return panel end
   panel = CreateFrame("Frame", "IdealReminderSystemOptions", UIParent,
@@ -2535,9 +2553,10 @@ local function BuildPanel()
   title:SetPoint("TOP", panel, "TOP", 0, -17)
   -- (1.6.13) Jason: "get rid of options in headers and i
   -- thought it was to have the version number" — the title
-  -- now carries the version, read live from BRM.VERSION like
-  -- the About heading, so it can never drift from the build.
-  title:SetText(BRM.TITLE .. " v" .. BRM.VERSION)
+  -- carries the version. (1.6.46) The header reads it from
+  -- the .toc (HeaderVersion above), so the .toc is the one
+  -- source the displayed number can come from.
+  title:SetText(BRM.TITLE .. " v" .. HeaderVersion())
   title:SetTextColor(0.83, 0.69, 0.22) -- metallic gold (1.6.23)
   BRM._panelTitle = title
 
@@ -2968,6 +2987,11 @@ local function BuildPanel()
   -- so the three never drift. Rendered IDLE-style: gold
   -- version, entry text, a blank line between entries.
   local WHATS_NEW = {
+    { "1.6.46", "Fix: clicking the Firestone / Spellstone "
+      .. "reminder no longer opens your character window "
+      .. "— on this client that was causing errors in the "
+      .. "game's own health text. The click still uses the "
+      .. "stone; open the window with C as usual." },
     { "1.6.45", "New: tracking a buff that comes from an "
       .. "item got easier — Shift+Alt+click the buff on "
       .. "you and, when it isn't a spell you know and the "
@@ -2996,9 +3020,6 @@ local function BuildPanel()
     { "1.6.41", "Fix: the Emergency: Healing Potion row "
       .. "shows its potion icon again, not a question "
       .. "mark." },
-    { "1.6.40", "What's New notes have their own tab now, "
-      .. "and the About page no longer runs under the "
-      .. "Close button." },
   }
   local wnParts = {}
   for _, e in ipairs(WHATS_NEW) do
