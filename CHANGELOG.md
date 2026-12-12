@@ -1,5 +1,14 @@
 # Ideal Reminder System — Changelog
 
+## 1.6.45
+New: tracking a buff that comes from an item got
+easier — Shift+Alt+click the buff on you and, when it
+isn't a spell you know and the buff is your own, the
+addon asks you to Shift+Alt+click the item it comes
+from; the reminder's click then uses that item. The
+note's × closes it without linking. The Link item
+button on the Reminders tab still links one later.
+
 ## 1.6.44
 New: reminder clicks do more — the Healthstone and
 Soulstone reminders conjure on click, Firestone /

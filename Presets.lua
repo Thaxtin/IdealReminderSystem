@@ -88,22 +88,26 @@
 BRM = BRM or {}
 BRM.NAME = "IdealReminderSystem"
 BRM.TITLE = "Ideal Reminder System"
-BRM.VERSION = "1.6.44"
--- (1.6.44) The what's-new one-liner for THIS build: printed
+-- (Shipping build: the version here and in the .toc is
+-- the clean release number. A build out for live testing
+-- carries a test marker in the version instead, so it
+-- can never be mistaken for the shipped build in game.)
+BRM.VERSION = "1.6.45"
+-- (1.6.45) The what's-new one-liner for THIS build: printed
 -- once in chat on the first login after an update (see
 -- BRM.CheckVersionNote in Core.lua) and mirrored at the
 -- top of the About tab's What's New list. One plain
 -- sentence, naming the change and where it lives —
 -- rewritten every build, never accumulated here (the
 -- About list carries the recent history).
-BRM.WHATSNEW = "New: reminder clicks do more — the "
-  .. "Healthstone and Soulstone reminders conjure on "
-  .. "click, Firestone / Spellstone uses a carried stone "
-  .. "or summons one, a Hunter's pet reminder calls or "
-  .. "revives the pet, and a custom buff can be linked "
-  .. "to an item so its click uses that item. A custom "
-  .. "reminder whose buff is not a spell you know no "
-  .. "longer promises a cast."
+BRM.WHATSNEW = "New: tracking a buff that comes from an "
+  .. "item got easier — Shift+Alt+click the buff on you "
+  .. "and, when it isn't a spell you know and the buff is "
+  .. "your own, the addon asks you to Shift+Alt+click the "
+  .. "item it comes from; the reminder's click then uses "
+  .. "that item. The note's × closes it without linking. "
+  .. "The Link item button on the Reminders tab still "
+  .. "links one later."
 
 BRM.Presets = {
   -- ================= Universal (every class) =================

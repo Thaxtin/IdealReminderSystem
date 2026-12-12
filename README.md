@@ -133,6 +133,35 @@ row in the Reminders tab) and a count:
   like): quiet while the item's cooldown runs, with the row counting
   down, and the icon appears the moment it is ready again.
 
+### Buffs that come from an item
+
+Some buffs don't come from a spell you can cast — a piece of gear
+gives them to you. The addon can watch for the buff, but it can't
+know which item grants it, because the item's own text never names
+the buff. Linking is you telling it once.
+
+When you Shift+Alt+click a buff on you to track it, and the buff
+isn't a spell you know and it came from you, the addon asks you on
+the spot: if the buff comes from an item, Shift+Alt+click that
+item and the two are linked. If it isn't from an item, do nothing
+— the buff is tracked either way.
+
+Missed the moment, or the item wasn't on you? Link it later
+instead:
+
+1. Open `/irs`, Reminders tab, find the buff's row.
+2. Click **Link item** on that row. This arms the link — it tells
+   the addon "the next item I click is the one that grants this buff."
+3. Open your bags or character window and Shift+Alt+click the item.
+4. Done. From then on, when the buff is missing, the reminder's icon
+   says "Click to use <item>", and clicking it uses the item — like
+   a trinket.
+
+Order matters: **Link item first.** If you Shift+Alt+click the item
+without arming the link, the addon adds the item as its own reminder
+instead — harmless; delete that row and redo it in the right order.
+The link is one-time and sticks with the reminder.
+
 ## Honest restrictions (client rules, not bugs)
 
 - **Combat:** Forever hides buff details from addons during combat.

@@ -863,6 +863,12 @@ local function RenderReminders()
         row.linkBtn:SetText("Link item")
       end
       row.linkBtn:SetScript("OnClick", function()
+        -- (1.6.45) Whatever this button does next, the arm
+        -- becomes panel-owned: drop any guided bookkeeping
+        -- so no guided expiry can end a panel arm later.
+        -- The capture itself is the handler's own business
+        -- below, exactly as shipped.
+        if BRM.EndGuidedLink then BRM.EndGuidedLink(false) end
         local c = cdb.customs[rem.customIndex]
         if not c then return end
         if BRM.linkArmedFor == rem.customIndex then
@@ -1136,12 +1142,18 @@ local function AddCustomBuff(name, spellId, icon)
       return
     end
   end
-  cdb.customs[#cdb.customs + 1] = {
+  local idx = #cdb.customs + 1
+  cdb.customs[idx] = {
     kind = "buff", label = name, name = name, spellId = spellId,
     icon = icon, warn = 60, scope = "me", enabled = true,
   }
   BRM.Print("now tracking " .. name .. ".")
   BRM.Evaluate()
+  -- (1.6.45) Returns the new custom's index (nil when a
+  -- guard above refused the add): the buff quick-add's
+  -- guided item-link needs to know exactly which custom a
+  -- click just created. Existing callers ignore the value.
+  return idx
 end
 BRM.AddCustomBuff = AddCustomBuff
 
@@ -1175,6 +1187,173 @@ local function CurrentPlayerAuras()
   end
   return out
 end
+
+-- ------------------------------------------------ guided link (1.6.45) ----
+-- (1.6.45) Guided item-link at buff-custom creation (Jason's
+-- design, settled 2026-12-12; gate cleared by the Lab's
+-- buff-source probe, Carol's upload FINDINGS-2026-12-12-
+-- carol-1151). When the buff quick-add creates a custom and
+-- BOTH hold — (a) no spell the player knows resolves for the
+-- buff's name (BRM.SpellKnownByName, the same honesty check
+-- ConfigureCast's custom arm uses), and (b) the clicked
+-- buff's source is PROVABLY the player — the custom is
+-- created as usual, the link capture is armed for it, and a
+-- small tooltip-style prompt (never a modal, opens NO
+-- windows) tells the player the buff is tracked and that a
+-- Shift+Alt+click on the granting item links it. Any doubt
+-- — another unit's buff (a druid's Mark of the Wild must
+-- never prompt: its source is the druid), a secret or
+-- unreadable source, a read that errors — and the custom is
+-- created silently, exactly as before. The arm is the
+-- shipped BRM.linkArmedFor state, so completion rides the
+-- existing CompleteItemLink path; the guided arm adds two
+-- ends the panel arm does not have: the next Shift+Alt+click
+-- that is not the completing item click ends it, and it
+-- expires silently after 60 seconds. The panel's Link item
+-- button flow is untouched — its arms are not guided arms
+-- (guidedLinkFor stays nil) and never expire.
+BRM.guidedLinkFor = nil     -- custom index the guided arm owns
+BRM.guidedLinkExpires = nil -- GetTime() deadline of a guided arm
+local guidedPrompt, guidedPromptText = nil, nil
+
+-- End a guided arm: optionally disarm the capture itself
+-- (only when the capture still belongs to the guided arm),
+-- always drop the guided bookkeeping and hide the prompt.
+-- A panel-owned arm is never touched: guidedLinkFor is nil
+-- then, and this is a no-op.
+local function EndGuidedLink(disarm)
+  local wasGuided = BRM.guidedLinkFor ~= nil
+  if wasGuided and disarm
+     and BRM.linkArmedFor == BRM.guidedLinkFor then
+    BRM.linkArmedFor = nil
+  end
+  BRM.guidedLinkFor = nil
+  BRM.guidedLinkExpires = nil
+  if guidedPrompt then guidedPrompt:Hide() end
+  -- pcall'd: the guided path can end in a session where the
+  -- options panel was never opened (its list does not exist
+  -- yet) — the repaint is a courtesy, never a requirement.
+  if wasGuided then pcall(RenderReminders) end
+end
+BRM.EndGuidedLink = EndGuidedLink
+
+-- Where the prompt sits (second live-test amendment,
+-- Jason, 2026-12-12): beside the reminder bar, not at
+-- screen centre — the centred box read as intrusive.
+-- Anchored to the display frame itself, so the prompt
+-- follows the bar wherever the player has dragged it;
+-- when the display cannot be resolved (not built yet),
+-- the old centre spot is the fallback. Re-run at every
+-- show: the bar moves between shows, and the prompt's
+-- home moves with it.
+local function AnchorGuidedPrompt(f)
+  local d = _G["IdealReminderSystemDisplay"]
+  f:ClearAllPoints()
+  if d then
+    f:SetPoint("BOTTOMLEFT", d, "TOPLEFT", 0, 6)
+  else
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 150)
+  end
+end
+
+local function BuildGuidedPrompt()
+  if guidedPrompt then return guidedPrompt end
+  -- A single dark-glass note: a plain WHITE8X8 fill (the
+  -- technique the retired underlay proved on this client)
+  -- in near-black at 0.6 with a hairline dim-gold edge,
+  -- TOOLTIP strata, and mouse off on the prompt body —
+  -- the prompt is read, not clicked. Live-test amendments
+  -- (Jason, 2026-12-12): the first build's marble slab
+  -- read as intrusive; a translucent stack over a
+  -- separate underlay frame (the second pass) still read
+  -- heavy, so this third pass drops the marble texture,
+  -- the DialogBox border and the underlay frame all at
+  -- once — one thin layer the world shows through, the
+  -- dark still carrying the gold text. And the prompt
+  -- carries a small close button, the one mouse-live
+  -- spot on it: the × ends the arm through
+  -- EndGuidedLink's disarm path, so a player who does
+  -- not want to link is never left waiting out the minute.
+  local f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+  f:SetFrameStrata("TOOLTIP")
+  f:SetFrameLevel(210)
+  f:SetSize(380, 100)
+  AnchorGuidedPrompt(f)
+  f:SetBackdrop({
+    bgFile = "Interface\\Buttons\\WHITE8X8",
+    edgeFile = "Interface\\Buttons\\WHITE8X8",
+    edgeSize = 1,
+    insets = { left = 1, right = 1, top = 1, bottom = 1 },
+  })
+  f:SetBackdropColor(0.02, 0.02, 0.02, 0.6)
+  f:SetBackdropBorderColor(0.42, 0.34, 0.16, 0.85)
+  f:EnableMouse(false)
+  local t = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  t:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -14)
+  t:SetWidth(348)
+  t:SetWordWrap(true)
+  t:SetJustifyH("LEFT")
+  guidedPromptText = t
+  local closeBtn = MakeButton(f, "×", 20, 20)
+  closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
+  closeBtn:EnableMouse(true)
+  closeBtn:SetScript("OnClick", function()
+    EndGuidedLink(true)
+  end)
+  BRM._guidedPromptClose = closeBtn
+  -- The 60-second expiry, checked on this frame's own
+  -- OnUpdate: when the deadline passes the arm ends
+  -- silently — the reminder stays tracked either way.
+  f:SetScript("OnUpdate", function()
+    if BRM.guidedLinkExpires
+       and GetTime() >= BRM.guidedLinkExpires then
+      EndGuidedLink(true)
+    end
+  end)
+  f:Hide()
+  guidedPrompt = f
+  BRM._guidedPrompt = f
+  return f
+end
+
+local function ShowGuidedPrompt(name)
+  local f = BuildGuidedPrompt()
+  guidedPromptText:SetText(name .. " is now tracked.\n"
+    .. "If it comes from an item, Shift+Alt+click that item "
+    .. "to link it — this reminder's click will use the "
+    .. "item.\n"
+    .. "If it isn't from an item, do nothing: it's tracked "
+    .. "either way.")
+  AnchorGuidedPrompt(f)
+  f:Show()
+end
+
+-- The trigger, run only when the buff quick-add just
+-- created custom `idx` from the clicked `aura`.
+local function MaybeArmGuidedLink(idx, aura)
+  if not aura or not aura.name then return end
+  -- (a) A spell the player knows resolves for this name:
+  -- the reminder's click can cast it, there is nothing to
+  -- link, and the creation stays silent.
+  if BRM.SpellKnownByName
+     and BRM.SpellKnownByName(aura.name) then
+    return
+  end
+  -- (b) The source, from the aura data the click already
+  -- resolved (C_UnitAuras' sourceUnit — the read the Lab
+  -- proved clean on this client). It must be the plain
+  -- string "player": nil, a secret value, a non-string, or
+  -- a read that throws all count as NOT provably self.
+  local ok, src = pcall(function() return aura.sourceUnit end)
+  if not ok or type(src) ~= "string" then return end
+  if IsSecret(src) or not canaccessvalue(src) then return end
+  if src ~= "player" then return end
+  BRM.linkArmedFor = idx
+  BRM.guidedLinkFor = idx
+  BRM.guidedLinkExpires = GetTime() + 60
+  ShowGuidedPrompt(aura.name)
+end
+BRM.MaybeArmGuidedLink = MaybeArmGuidedLink
 
 -- The validated manual-entry flow (Add Buff tab's "Add By Name",
 -- reused verbatim by the Reminders tab's quick-add box): the name
@@ -1347,6 +1526,9 @@ BRM.AddCustomItem = AddCustomItem
 local function CompleteItemLink(itemId, name)
   local idx = BRM.linkArmedFor
   BRM.linkArmedFor = nil
+  -- (1.6.45) A guided arm that completes here is finished:
+  -- drop its bookkeeping and hide the prompt.
+  EndGuidedLink(false)
   local c = idx and BRM.CharDB().customs[idx]
   if not c or c.kind ~= "buff" then
     BRM.Print("That reminder is gone — link cancelled.")
@@ -1358,13 +1540,24 @@ local function CompleteItemLink(itemId, name)
     .. (c.label or c.name or "custom")
     .. " — its reminder click will use the item.")
   BRM.Evaluate()
-  RenderReminders()
+  -- (1.6.45) pcall'd: the guided arm can complete in a
+  -- session where the options panel was never opened, so
+  -- its list may not exist — the link itself is already
+  -- stored above and must not error on the repaint.
+  pcall(RenderReminders)
 end
 
 -- (1.6.44) The quick-add handlers' shared tail: while a
 -- link capture is armed, the gesture completes the link;
 -- otherwise it adds a custom item, exactly as before.
 local function QuickAddItem(itemId, name, icon)
+  -- (1.6.45) A guided arm past its 60 seconds is over,
+  -- even if nothing has consulted it since: this click
+  -- then adds the item, exactly as an unarmed click does.
+  if BRM.guidedLinkExpires
+     and GetTime() >= BRM.guidedLinkExpires then
+    EndGuidedLink(true)
+  end
   if BRM.linkArmedFor then
     CompleteItemLink(itemId, name)
   else
@@ -1484,6 +1677,10 @@ end
 
 local function OnAuraButtonClick(btn, button)
   if not QuickAddGesture(button) then return end
+  -- (1.6.45) A fresh buff gesture supersedes a live guided
+  -- arm: the arm ends here, and this click's own creation
+  -- may arm a new one below.
+  EndGuidedLink(true)
   if not C_UnitAuras then return end
   local aura = nil
   -- Primary (1.6.13): the button's own buttonInfo — the only
@@ -1541,7 +1738,11 @@ local function OnAuraButtonClick(btn, button)
   if not aura then return end
   local spellId = aura.spellId
   if spellId and not canaccessvalue(spellId) then spellId = nil end
-  AddCustomBuff(aura.name, spellId, aura.icon)
+  local newIdx = AddCustomBuff(aura.name, spellId, aura.icon)
+  -- (1.6.45) Guided item-link: only a custom this click
+  -- actually created can arm, and only when the trigger's
+  -- two conditions hold (see MaybeArmGuidedLink).
+  if newIdx then MaybeArmGuidedLink(newIdx, aura) end
 end
 
 -- Resolve a spellbook slot to a custom, through the peer
@@ -1615,6 +1816,9 @@ end
 
 local function OnSpellButtonClick(btn, button)
   if not QuickAddGesture(button) then return end
+  -- (1.6.45) A spellbook gesture is not the completing
+  -- item click: it ends a live guided arm.
+  EndGuidedLink(true)
   -- (1.6.13) Resolution walks the shapes the spell might
   -- arrive in — first success wins, every step guarded,
   -- total failure a silent no-op. The order follows Jason's
@@ -2764,6 +2968,15 @@ local function BuildPanel()
   -- so the three never drift. Rendered IDLE-style: gold
   -- version, entry text, a blank line between entries.
   local WHATS_NEW = {
+    { "1.6.45", "New: tracking a buff that comes from an "
+      .. "item got easier — Shift+Alt+click the buff on "
+      .. "you and, when it isn't a spell you know and the "
+      .. "buff is your own, the addon asks you to "
+      .. "Shift+Alt+click the item it comes from; the "
+      .. "reminder's click then uses that item. The "
+      .. "note's × closes it without linking. The Link "
+      .. "item button on the Reminders tab still links "
+      .. "one later." },
     { "1.6.44", "New: reminder clicks do more — the "
       .. "Healthstone and Soulstone reminders conjure on "
       .. "click, Firestone / Spellstone uses a carried "
@@ -2786,10 +2999,6 @@ local function BuildPanel()
     { "1.6.40", "What's New notes have their own tab now, "
       .. "and the About page no longer runs under the "
       .. "Close button." },
-    { "1.6.39", "Priest candle reminders start at the "
-      .. "right levels; the bar can no longer show one "
-      .. "item and click another in combat; Titan Panel "
-      .. "status light added." },
   }
   local wnParts = {}
   for _, e in ipairs(WHATS_NEW) do
