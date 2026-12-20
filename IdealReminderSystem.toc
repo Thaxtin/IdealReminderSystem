@@ -5,6 +5,7 @@
 ## Version: 1.2.1
 ## X-Curse-Project-ID: 1855952
 ## X-Wago-ID: E6gzWqN1
+## X-WoWI-ID: 27402
 ## IconTexture: Interface\AddOns\IdealReminderSystem\IdealSeal
 ## SavedVariables: IdealReminderSystemDB
 ## SavedVariablesPerCharacter: IdealReminderSystemCharDB
