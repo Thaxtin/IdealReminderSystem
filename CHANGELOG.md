@@ -1,5 +1,39 @@
 # Ideal Reminder System — Changelog
 
+## 1.2.0
+New: the Warlock pet reminder can re-summon your
+demon — after IRS has seen you summon one, clicking
+the reminder casts that same summon again when your
+pet is gone.
+The Soulstone reminder now works solo, and only the
+buff itself counts as coverage — a stone in your
+bags is the click's tool, not coverage.
+Also: right-clicking the Titan bar button now opens
+its menu, the minimap button has a right-click menu
+of its own (open the panel, sound and pulse ticks),
+and the panel wears the family basics — the house X
+close, cream reading text with gold landmarks, a
+scrolling About page naming the published Ideal
+addons, and a What's New page that starts at
+publish. The Firestone / Spellstone reminder now
+wears the icon of the stone its click will use.
+
+## 1.6.47
+New: the Warlock pet reminder can re-summon your
+demon — after IRS has seen you summon one, clicking
+the reminder casts that same summon again when your
+pet is gone.
+Fix: the Soulstone reminder now works when you're
+solo — it used to only check while you were in a
+group.
+Also: the Titan bar button now reads IRS with the
+count of active reminders, both button tooltips
+open with IRS and the version, and right-clicking
+the Titan button puts its tooltip away before the
+menu opens. Under the hood, IRS now double-checks
+every answer the game gives it before trusting it,
+so a garbled reading can never turn into an error.
+
 ## 1.6.46
 Fix: clicking the Firestone / Spellstone reminder no
 longer opens your character window — on this client

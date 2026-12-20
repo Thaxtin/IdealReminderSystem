@@ -44,6 +44,17 @@ local function SanitizeCharDB(db)
   -- the summon choice when no stone is carried (see
   -- RefreshStones). A create-spell name, or nothing.
   if type(db.lastStone) ~= "string" then db.lastStone = nil end
+  -- (1.6.47) The last demon summon IRS saw this character
+  -- cast (see BRM.RecordPetSummon): { id = <spellID>,
+  -- name = <spell name> }, or nothing. Both fields are
+  -- type-checked here so a damaged file can never arm a
+  -- nonsense summon on the pet slot.
+  if type(db.lastPetSpell) ~= "table" then
+    db.lastPetSpell = nil
+  elseif type(db.lastPetSpell.id) ~= "number"
+     or type(db.lastPetSpell.name) ~= "string" then
+    db.lastPetSpell = nil
+  end
   -- (1.6.3, Fault 2) Aura spell IDs learned from the player's own
   -- timed auras (see FindAuraForRem): [reminderKey] = { [spellId]
   -- = true }. Forever re-IDs some buffs, so a genuine aura can
@@ -107,6 +118,11 @@ local function SanitizeGlobalDB(db)
   if type(db.relPoint) ~= "string" then db.relPoint = nil end
   if type(db.x) ~= "number" then db.x = nil end
   if type(db.y) ~= "number" then db.y = nil end
+  -- (1.2.0) Purge: the test builds' anomaly log lived in
+  -- this store (db.testLog); the logging machinery is gone
+  -- from the shipping build, and any log a test build banked
+  -- here is dropped, so the shipping file carries none.
+  db.testLog = nil
   return db
 end
 
@@ -130,6 +146,17 @@ end
 
 BRM.CharDB = CharDB
 BRM.GlobalDB = GlobalDB
+
+-- (1.6.47) The standard Warlock demon summons — the ONLY
+-- spells the pet re-summon piece learns or arms. Deliberately
+-- not the Felguard / Inferno / Ritual of Doom: those are not
+-- standard summons on this client.
+local DEMON_SUMMON_IDS = {
+  [688] = true, -- Summon Imp
+  [697] = true, -- Summon Voidwalker
+  [712] = true, -- Summon Succubus
+  [691] = true, -- Summon Felhunter
+}
 
 function BRM.Print(msg)
   print("|cff66ccff" .. BRM.TITLE .. ":|r " .. tostring(msg))
@@ -158,11 +185,35 @@ end
 
 -- ------------------------------------------------------------ helpers ----
 
+-- (1.6.47) Secret-guard sweep: any value the game hands back is
+-- secret until proven plain, and even COMPARING a secret throws
+-- on this client (the family rule, 2026-12-14). SpellInfo is the
+-- shared spell read, so it now returns a SANITISED copy: the name
+-- only when it is a plain string, the numeric fields only when
+-- plain numbers; anything secret drops the field (or the whole
+-- read, for the name) instead of travelling downstream.
+local IsSecretValue = issecretvalue
+  and function(v) return issecretvalue(v) == true end
+  or function() return false end
+
 local function SpellInfo(nameOrId)
   if not (C_Spell and C_Spell.GetSpellInfo) then return nil end
   local ok, info = pcall(C_Spell.GetSpellInfo, nameOrId)
-  if ok and type(info) == "table" and info.name then return info end
-  return nil
+  if not ok then
+    return nil
+  end
+  if type(info) ~= "table" then return nil end
+  local name = info.name
+  if IsSecretValue(name) then
+    return nil
+  end
+  if type(name) ~= "string" then return nil end
+  local out = { name = name }
+  for _, k in ipairs({ "spellID", "iconID", "iconFileID" }) do
+    local v = info[k]
+    if type(v) == "number" and not IsSecretValue(v) then out[k] = v end
+  end
+  return out
 end
 
 -- Known-check by spell ID (1.4.1): C_SpellBook.IsSpellKnown is the
@@ -294,6 +345,75 @@ BRM.FmtTime = FmtTime
 local IsSecret = issecretvalue and function(v) return issecretvalue(v) == true end
   or function(v) return false end
 
+-- (1.6.47) The sweep's shared helpers, same discipline: a value
+-- is used only when plain; anything secret, wrong-typed or
+-- unreadable degrades to the caller's safe fallback, silently.
+local function SafeNum(v, fallback)
+  if type(v) == "number" then
+    if not IsSecret(v) then return v end
+  end
+  return fallback
+end
+local function SafeCount(v) return SafeNum(v, 0) end
+local function SafeItemName(id)
+  if not (C_Item and C_Item.GetItemNameByID) then return nil end
+  local ok, n = pcall(C_Item.GetItemNameByID, id)
+  if not ok then
+    return nil
+  end
+  if type(n) == "string" then
+    if IsSecret(n) then
+      return nil
+    end
+    return n
+  end
+  return nil
+end
+-- Container reads, sanitised at the source: the slot count and
+-- the per-slot fields (ID keyed/compared, name stored/sorted,
+-- icon stored, stack counted) are plain values or absent.
+local function ContainerSlots(bag)
+  if not (C_Container and C_Container.GetContainerNumSlots) then
+    return 0
+  end
+  local ok, n = pcall(C_Container.GetContainerNumSlots, bag)
+  return SafeNum(ok and n or nil, 0)
+end
+local function ContainerInfo(bag, slot)
+  if not (C_Container and C_Container.GetContainerItemInfo) then
+    return nil
+  end
+  local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+  if not ok then
+    return nil
+  end
+  if type(info) ~= "table" then return nil end
+  local out = {}
+  out.itemID = SafeNum(info.itemID, nil)
+  if type(info.itemName) == "string" and not IsSecret(info.itemName) then
+    out.itemName = info.itemName
+  end
+  out.iconFileID = SafeNum(info.iconFileID, nil)
+  out.stackCount = SafeNum(info.stackCount, 1)
+  out.isLocked = info.isLocked == true and not IsSecret(info.isLocked)
+  return out
+end
+-- The .toc version, read the guarded way the panel header uses
+-- (HeaderVersion in Options.lua): the .toc is the single source
+-- for the build number; BRM.VERSION is the fallback. Shared by
+-- the two button tooltips (the 2026-12-14 mirror rule).
+function BRM.TocVersion()
+  local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata)
+    or _G.GetAddOnMetadata
+  if getMeta then
+    local ok, v = pcall(getMeta, BRM.NAME, "Version")
+    if ok and type(v) == "string" and v ~= "" and not IsSecret(v) then
+      return v
+    end
+  end
+  return BRM.VERSION
+end
+
 -- (1.6.38) Per-aura tolerance. The pre-1.6.38 reader treated
 -- ANY unreadable field on ANY aura as a failed scan of the
 -- whole unit. Live evidence against that (Razorfen Kraul,
@@ -332,9 +452,16 @@ local function ScanUnitInner(unit)
       local entry = { name = name, stacks = 0, duration = 0,
         expirationTime = 0 }
       pcall(function()
-        entry.spellId = a.spellId
-        entry.icon = a.icon
-        entry.sourceUnit = a.sourceUnit
+        -- (1.6.47) These three ride along only when plain: the
+        -- spellId is keyed and learned into the DB, the icon is
+        -- compared and stored, the source is compared — every
+        -- one of those throws on a secret value.
+        local sid = a.spellId
+        entry.spellId = (sid and not IsSecret(sid)) and sid or nil
+        local ic = a.icon
+        entry.icon = (ic and not IsSecret(ic)) and ic or nil
+        local src = a.sourceUnit
+        entry.sourceUnit = (src and not IsSecret(src)) and src or nil
         local dur = a.duration
         entry.duration = (dur and not IsSecret(dur)) and dur or 0
         local exp = a.expirationTime
@@ -412,6 +539,18 @@ end
 local function RemIDSet(rem)
   local set, any = {}, false
   if rem.spellId then set[rem.spellId] = true; any = true end
+  -- (1.6.47) Aura-only IDs (war_soulstone's auraIds): the
+  -- buff's OWN spell IDs, declared apart from `spells` so
+  -- nothing else ever reads them — `spells` also feeds
+  -- cast resolution and the icon walk, and the aura's IDs
+  -- are not castable spells. Matching by the aura's ID is
+  -- name-independent: Thaxtin's live case (2026-12-19) is
+  -- the buff present and readable while its reported name
+  -- does not match the preset's, so the name-only path
+  -- read a covered player as missing.
+  if rem.auraIds then
+    for _, id in ipairs(rem.auraIds) do set[id] = true; any = true end
+  end
   if rem.spells then
     for _, id in ipairs(rem.spells) do set[id] = true; any = true end
   end
@@ -527,7 +666,7 @@ BRM.Engine = Engine
 local function SpellTexture(x)
   if not (C_Spell and C_Spell.GetSpellTexture) then return nil end
   local ok, tex = pcall(C_Spell.GetSpellTexture, x)
-  if ok and tex then return tex end
+  if ok and tex and not IsSecret(tex) then return tex end
   return nil
 end
 
@@ -544,7 +683,9 @@ local QUESTION_ICON = 134400
 function BRM.ItemIconByID(id)
   if not (C_Item and C_Item.GetItemIconByID) then return nil end
   local ok, icon = pcall(C_Item.GetItemIconByID, id)
-  if ok and icon and icon ~= QUESTION_ICON then return icon end
+  if ok and icon and not IsSecret(icon) and icon ~= QUESTION_ICON then
+    return icon
+  end
   return nil
 end
 
@@ -552,6 +693,44 @@ function BRM.SpellIconFor(rem)
   if rem.iconItem then
     local icon = BRM.ItemIconByID(rem.iconItem)
     if icon then return icon end
+  end
+  -- (1.6.47) The Firestone / Spellstone row wears the stone
+  -- the player actually has: RefreshStones' pick (last-used
+  -- stone first, then best rank, Firestone last) carries an
+  -- item ID, and that item's own icon is the truthful face
+  -- for the slot — a carried Spellstone no longer shows the
+  -- Firestone icon (Thaxtin's live notice, 2026-12-19).
+  if rem.key == "war_weapon" and rem.stones then
+    if Engine.stoneCache and Engine.stoneCache.pick then
+      local icon = BRM.ItemIconByID(Engine.stoneCache.pick.itemId)
+      if icon then return icon end
+    end
+    -- (1.6.47) No stone carried: the click SUMMONS, so the
+    -- icon follows the summon pick — ConfigureCast's own
+    -- rule (the last-used stone's create when known, else
+    -- the first known create in the preset's order). Before
+    -- this the icon fell through to the Firestone rank list
+    -- while the click cast Create Spellstone (Thaxtin,
+    -- live, 2026-12-19: "shows firestone but casts
+    -- spellstone, then turns to spell stone after stone is
+    -- created").
+    local summon = nil
+    local last = CharDB().lastStone
+    if last and BRM.SpellKnownByName(last) then summon = last end
+    if not summon then
+      for _, s in ipairs(rem.stones) do
+        if BRM.SpellKnownByName(s.create) then
+          summon = s.create
+          break
+        end
+      end
+    end
+    if summon then
+      local info = SpellInfo(summon)
+      if info and (info.iconID or info.iconFileID) then
+        return info.iconID or info.iconFileID
+      end
+    end
   end
   -- (1.4.3) Item reminders resolve through this shared path too
   -- (their first tracked item's icon), so every preset kind has
@@ -645,6 +824,7 @@ end
 local function GetEffectiveReminders()
   local cdb = CharDB()
   local _, class = UnitClass("player")
+  if IsSecret(class) then class = nil end -- compared below
   local list = {}
   for _, p in ipairs(BRM.Presets) do
     if (p.class == "ALL" or p.class == class)
@@ -788,6 +968,7 @@ local function WeaponEnchantMS(hand)
       for _, e in pairs(list) do
         if type(e) == "table" and e.hasEnchant
            and not IsSecret(e.hasEnchant)
+           and not IsSecret(e.enchantType)
            and e.enchantType ~= ENCHANT_PERMANENT then
           has = true
           if type(e.timeLeft) == "number" and not IsSecret(e.timeLeft)
@@ -803,8 +984,17 @@ local function WeaponEnchantMS(hand)
   local ok, hasMain, mainExp, _, _, hasOff, offExp =
     pcall(GetWeaponEnchantInfo)
   if not ok then return nil, nil, false end
-  if hand == "off" then return hasOff and true or false, offExp, true end
-  return hasMain and true or false, mainExp, true
+  -- (1.6.47) The classic fallback's returns are game values too:
+  -- truth-testing or returning a secret expiry bare is the same
+  -- bite, so both are coerced plain before they travel.
+  local function plainBool(v)
+    return (v and not IsSecret(v)) and true or false
+  end
+  local function plainExp(v)
+    return (type(v) == "number" and not IsSecret(v)) and v or nil
+  end
+  if hand == "off" then return plainBool(hasOff), plainExp(offExp), true end
+  return plainBool(hasMain), plainExp(mainExp), true
 end
 
 -- A fishing pole is not a weapon you can enchant, poison or oil:
@@ -844,7 +1034,9 @@ end
 -- the same answers the pre-1.3.0 per-second rescan gave, without the
 -- API calls. (R2 rework, 1.3.0.)
 local function RefreshWeapon(hand)
-  local itemID = GetInventoryItemID("player", hand == "off" and 17 or 16)
+  local okI, itemID = pcall(GetInventoryItemID, "player",
+    hand == "off" and 17 or 16)
+  if not okI or IsSecret(itemID) then itemID = nil end
   local c = {
     -- No weapon equipped in the slot at all: the reminder doesn't
     -- apply (the R1 guard, preserved — it now lives in the read).
@@ -914,7 +1106,7 @@ local function ItemCooldownInfo(itemId)
   if GetInventoryItemID and GetInventoryItemCooldown then
     for slot = 1, 19 do
       local ok, id = pcall(GetInventoryItemID, "player", slot)
-      if ok and id == itemId then
+      if ok and not IsSecret(id) and id == itemId then
         local okc, start, dur = pcall(GetInventoryItemCooldown,
           "player", slot)
         if okc and type(start) == "number" and type(dur) == "number"
@@ -928,10 +1120,9 @@ local function ItemCooldownInfo(itemId)
   if C_Container and C_Container.GetContainerItemInfo
      and C_Container.GetItemCooldown then
     for bag = 0, 4 do
-      local slots = (C_Container.GetContainerNumSlots
-        and C_Container.GetContainerNumSlots(bag)) or 0
+      local slots = ContainerSlots(bag)
       for slot = 1, slots do
-        local info = C_Container.GetContainerItemInfo(bag, slot)
+        local info = ContainerInfo(bag, slot)
         if info and info.itemID == itemId then
           local okc, start, dur = pcall(C_Container.GetItemCooldown,
             bag, slot)
@@ -994,7 +1185,9 @@ local function IsSoulBag(bag)
   end
   local ok, _, _, _, _, _, classID, subClassID =
     pcall(C_Item.GetItemInfoInstant, id)
-  if not ok then return false end
+  if not ok or IsSecret(classID) or IsSecret(subClassID) then
+    return false
+  end
   local contClass = Enum and Enum.ItemClass
     and Enum.ItemClass.Container
   local soulSub = Enum and Enum.ItemContainerSubclass
@@ -1027,16 +1220,17 @@ local function TrimOneShard(rem)
   end
   local itemId = rem.items and rem.items[1]
   if not itemId then return end
-  local total = (C_Item and C_Item.GetItemCount
-    and C_Item.GetItemCount(itemId, false)) or 0
+  local total = SafeCount(C_Item and C_Item.GetItemCount
+    and C_Item.GetItemCount(itemId, false))
   local max = rem.max or total
   if total <= max then return end -- stale slot; nothing to do
   for bag = 0, 4 do
     if not IsSoulBag(bag) then
-      local n = numSlots(bag) or 0
+      local n = SafeNum(numSlots(bag), 0)
       for s = 1, n do
-        local info = getInfo(bag, s)
-        if info and info.itemID == itemId then
+        local okI, info = pcall(getInfo, bag, s)
+        if okI and type(info) == "table"
+           and not IsSecret(info.itemID) and info.itemID == itemId then
           pickup(bag, s)
           if CursorHasItem() then
             DeleteCursorItem()
@@ -1082,10 +1276,10 @@ local function ItemStateFresh(rem)
   local total = 0
   if rem.items then
     for _, id in ipairs(rem.items) do
-      total = total + (C_Item.GetItemCount(id, false) or 0)
+      total = total + SafeCount(C_Item.GetItemCount(id, false))
     end
   elseif rem.itemId then
-    total = C_Item.GetItemCount(rem.itemId, false) or 0
+    total = SafeCount(C_Item.GetItemCount(rem.itemId, false))
   end
   local target = rem.min or 1
   if rem.mode == "goal" then
@@ -1149,12 +1343,11 @@ end
 local function BestInLadder(items)
   if not items or not (C_Item and C_Item.GetItemCount) then return nil end
   for _, id in ipairs(items) do
-    local n = C_Item.GetItemCount(id, false) or 0
+    local n = SafeCount(C_Item.GetItemCount(id, false))
     if n > 0 then
       return {
         itemId = id, count = n,
-        name = (C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
-          or ("Item " .. id),
+        name = SafeItemName(id) or ("Item " .. id),
         icon = BRM.ItemIconByID(id),
       }
     end
@@ -1255,13 +1448,11 @@ local function RefreshStones()
   end
   local best = {}
   for bag = 0, 4 do
-    local slots = C_Container.GetContainerNumSlots(bag) or 0
+    local slots = ContainerSlots(bag)
     for slot = 1, slots do
-      local info = C_Container.GetContainerItemInfo(bag, slot)
+      local info = ContainerInfo(bag, slot)
       if info and info.itemID then
-        local name = info.itemName
-          or (C_Item and C_Item.GetItemNameByID
-              and C_Item.GetItemNameByID(info.itemID))
+        local name = info.itemName or SafeItemName(info.itemID)
         if type(name) == "string" then
           local create = nil
           if name:sub(-10) == "Spellstone" then
@@ -1302,6 +1493,37 @@ local function RefreshStones()
   end
 end
 BRM.RefreshStones = RefreshStones
+
+-- (1.6.47) The carried Soulstone: the conjured item in the
+-- bags, found BY NAME like the weapon stones (every rank's
+-- name ends in "Soulstone"; the item is unique, so the
+-- first match is the only match). The party scan reads the
+-- BUFF on a person; this is the other half of the
+-- reminder's world — a stone made but not yet used. Before
+-- this read existed, that state rendered as "Missing" and
+-- the slot offered a conjure the game refuses (Thaxtin,
+-- live, 2026-12-19: a stone in his bags and on his action
+-- bar, and the slot still offering Create Soulstone).
+local function RefreshSoulstone()
+  Engine.soulstoneCache = nil
+  if not (C_Container and C_Container.GetContainerNumSlots) then
+    return
+  end
+  for bag = 0, 4 do
+    local slots = ContainerSlots(bag)
+    for slot = 1, slots do
+      local info = ContainerInfo(bag, slot)
+      if info and info.itemID then
+        local name = info.itemName or SafeItemName(info.itemID)
+        if type(name) == "string" and name:sub(-9) == "Soulstone" then
+          Engine.soulstoneCache = { itemId = info.itemID, name = name }
+          return
+        end
+      end
+    end
+  end
+end
+BRM.RefreshSoulstone = RefreshSoulstone
 
 
 -- (1.6.2) Food tiers, from the item's own tooltip text, read once
@@ -1431,9 +1653,9 @@ local function ScanFoods()
     return out
   end
   for bag = 0, 4 do
-    local slots = C_Container.GetContainerNumSlots(bag) or 0
+    local slots = ContainerSlots(bag)
     for slot = 1, slots do
-      local info = C_Container.GetContainerItemInfo(bag, slot)
+      local info = ContainerInfo(bag, slot)
       if info and info.itemID and IsFoodItem(info.itemID) then
         local e = seen[info.itemID]
         if e == nil then
@@ -1444,9 +1666,7 @@ local function ScanFoods()
             local minLevel, itemLevel = ItemLevels(info.itemID)
             e = {
               itemId = info.itemID,
-              name = info.itemName
-                or (C_Item.GetItemNameByID
-                    and C_Item.GetItemNameByID(info.itemID))
+              name = info.itemName or SafeItemName(info.itemID)
                 or ("Item " .. info.itemID),
               icon = info.iconFileID, count = 0, tier = tier,
               minLevel = minLevel, itemLevel = itemLevel,
@@ -1505,10 +1725,9 @@ local function ResolveFood(rem)
     -- directly before declaring the pin missing.
     if C_Item and C_Item.GetItemCount then
       local ok, n = pcall(C_Item.GetItemCount, rem.pinFood, false)
-      if ok and n and n > 0 then
+      if ok and type(n) == "number" and not IsSecret(n) and n > 0 then
         return { itemId = rem.pinFood, count = n, pinned = true,
-                 name = (C_Item.GetItemNameByID
-                         and C_Item.GetItemNameByID(rem.pinFood))
+                 name = SafeItemName(rem.pinFood)
                         or ("Item " .. rem.pinFood),
                  icon = BRM.ItemIconByID(rem.pinFood) }
       end
@@ -1625,9 +1844,9 @@ local function ScanPetFood(dietSet)
     return nil
   end
   for bag = 0, 4 do
-    local slots = C_Container.GetContainerNumSlots(bag) or 0
+    local slots = ContainerSlots(bag)
     for slot = 1, slots do
-      local info = C_Container.GetContainerItemInfo(bag, slot)
+      local info = ContainerInfo(bag, slot)
       if info and info.itemID and IsFoodItem(info.itemID) then
         local e = seen[info.itemID]
         if e == nil then
@@ -1636,9 +1855,7 @@ local function ScanPetFood(dietSet)
             local minLevel = ItemLevels(info.itemID)
             e = {
               itemId = info.itemID, diet = diet,
-              name = info.itemName
-                or (C_Item.GetItemNameByID
-                    and C_Item.GetItemNameByID(info.itemID))
+              name = info.itemName or SafeItemName(info.itemID)
                 or ("Item " .. info.itemID),
               icon = info.iconFileID, count = 0,
               minLevel = minLevel,
@@ -1675,6 +1892,7 @@ local function RefreshPetFood()
   local _, class = UnitClass("player")
   if class ~= "HUNTER" then return end
   if not UnitExists("pet") or UnitIsDead("pet") then return end
+  if IsSecret(class) then return end -- compared just below
   local res = { pcall(GetPetFoodTypes, "pet") }
   if not res[1] then return end -- restricted/unreadable: silent
   local diets, dietSet = {}, {}
@@ -1784,12 +2002,21 @@ local function PetFeedState(rem)
 end
 
 local function PartyBuffStateScan(rem)
-  if not (IsInGroup() or IsInRaid()) then return nil end -- solo: silent
   local names = rem.names or (rem.name and { rem.name })
+  -- (1.6.47) Solo is a party of one: the walk always starts
+  -- with the player, and the group loops below simply add
+  -- nobody when there is no group — so a lone player's own
+  -- buff is covered / expiring / missing exactly as a
+  -- member's would be. Before 1.6.47 an early return here
+  -- made the scan silent solo, so the Soulstone (the only
+  -- partybuff preset) could never fire for a lone player:
+  -- Jason, solo in Desolace with no stone and no buff, got
+  -- no reminder and an "ok" row. Grouped behaviour is
+  -- unchanged — the raid/party branches are as they were.
   local units = { "player" }
   if IsInRaid() then
     for i = 1, GetNumGroupMembers() do units[#units + 1] = "raid" .. i end
-  else
+  elseif IsInGroup() then
     for i = 1, GetNumGroupMembers() - 1 do units[#units + 1] = "party" .. i end
   end
   local anyReadable, anyInvisible = false, false
@@ -1814,7 +2041,10 @@ local function PartyBuffStateScan(rem)
           -- name match never satisfies.
           local aura = FindAuraForRem(rem, auras)
           if aura then
-            local holder = UnitName(unit) or unit
+            local holder = UnitName(unit)
+            if type(holder) ~= "string" or IsSecret(holder) then
+              holder = unit -- stored, then concatenated in tooltips
+            end
             local remaining = nil
             if aura.duration and aura.duration > 0
                and aura.expirationTime > GetTime() then
@@ -1954,7 +2184,15 @@ local function Rebuild()
     if rem.enabled then
       -- Spell-gated presets stay silent until the spell is learnable.
       local gated = false
-      if rem.level and UnitLevel("player") < rem.level then gated = true end
+      if rem.level then
+        -- (1.6.47) An unreadable level fails closed (gated,
+        -- silent) — the old bare compare threw on a secret.
+        local okL, lvl = pcall(UnitLevel, "player")
+        if not (okL and type(lvl) == "number" and not IsSecret(lvl))
+           or lvl < rem.level then
+          gated = true
+        end
+      end
       if rem.requiresSpell and not BRM.SpellKnownByName(rem.requiresSpell) then
         gated = true
       end
@@ -2139,6 +2377,23 @@ local function Rebuild()
             end
             alert.stoneArmed = Engine.armedStone
           end
+          if rem.key == "war_soulstone" and state == "missing"
+             and Engine.soulstoneCache then
+            -- (1.6.47) The buff is missing and a stone is
+            -- CARRIED. The state stays "missing": the buff
+            -- is the satisfaction, and a carried stone is
+            -- not coverage — exactly as a carried Spellstone
+            -- is not a weapon enchant (the model Thaxtin
+            -- settled 2026-12-19, replacing this morning's
+            -- green "ready" half-state, which dressed the
+            -- means up as the end). The stone's name rides
+            -- the alert so ConfigureCast arms the USE when
+            -- solo (and the tooltip can say where the stone
+            -- is in a group, where choosing the holder stays
+            -- manual, the 2026-12-06 terms) instead of the
+            -- conjure the game would refuse.
+            alert.soulstoneName = Engine.soulstoneCache.name
+          end
           alerts[#alerts + 1] = alert
           activeNow[rem.key] = true
           -- Sound once, when an alert first appears (buff dropped/low).
@@ -2173,6 +2428,7 @@ local function FullEvaluate()
   RefreshFood()
   RefreshUseItems()
   RefreshStones()
+  RefreshSoulstone()
   RefreshPetFood()
   RefreshParty()
   Rebuild()
@@ -2313,6 +2569,14 @@ local function SlotTooltip(self)
     -- deliberately unarmed and says why.
     GameTooltip:AddLine("No suitable food in bags", 1, 0.82, 0.4)
   end
+  if rem.key == "war_soulstone" and alert.soulstoneName
+     and not self.castText then
+    -- (1.6.47) Carried stone, grouped (solo arms a click and
+    -- its line above speaks instead): say where the stone
+    -- is and that the choice of holder is the player's.
+    GameTooltip:AddLine("You carry a Soulstone — use it from "
+      .. "your bags to choose who gets it", 0.85, 0.85, 0.85, true)
+  end
   if rem.useItem and not alert.useItemId and not alert.useArmedId then
     -- (1.6.2) The granting item is not carried: the slot stays
     -- unarmed and the tooltip names what's missing.
@@ -2325,11 +2589,10 @@ local function SlotTooltip(self)
     -- names what's missing — the same honesty as the
     -- use-item line above. Gated on castText being absent
     -- so it can never contradict an armed click line.
-    local carried = C_Item and C_Item.GetItemCount
-      and (C_Item.GetItemCount(rem.useItemId, false) or 0) > 0
+    local carried = SafeCount(C_Item and C_Item.GetItemCount
+      and C_Item.GetItemCount(rem.useItemId, false)) > 0
     if not carried then
-      local nm = C_Item.GetItemNameByID
-        and C_Item.GetItemNameByID(rem.useItemId)
+      local nm = SafeItemName(rem.useItemId)
       GameTooltip:AddLine("Linked item (" .. (nm or "item")
         .. ") not carried", 1, 0.82, 0.4)
     end
@@ -2623,11 +2886,28 @@ local function ConfigureCast(slot, alert)
   -- "Click a reminder to cast it" OFF (Fault 7): the slot stays
   -- fully inert — attributes were cleared above and none are set.
   if GlobalDB().clickCast == false then return end
+  if rem.key == "war_soulstone" and alert.state == "missing"
+     and alert.soulstoneName then
+    -- (1.6.47) A carried Soulstone, buff missing. Solo, the
+    -- click USES the stone on the player — the only possible
+    -- holder — through the secure item+unit attributes. In a
+    -- group the slot stays deliberately inert (this return
+    -- also keeps the generic conjure arm below from firing:
+    -- the game refuses a second stone): choosing who gets
+    -- the stone is the player's call, made from their bags
+    -- (the 2026-12-06 terms), and the tooltip says so.
+    if not (IsInGroup() or IsInRaid()) then
+      slot:SetAttribute("type1", "item")
+      slot:SetAttribute("item1", alert.soulstoneName)
+      slot:SetAttribute("unit1", "player")
+      slot.castText, slot.castVerb = alert.soulstoneName, "use"
+    end
+    return
+  end
   if rem.key == "wellfed" and alert.foodArmedId then
     -- (1.6.0) Well Fed eats: the armed food item (armed out of
     -- combat only — see the arming note in Rebuild).
-    local name = C_Item.GetItemNameByID
-      and C_Item.GetItemNameByID(alert.foodArmedId)
+    local name = SafeItemName(alert.foodArmedId)
     if name then
       slot:SetAttribute("type1", "item")
       slot:SetAttribute("item1", name)
@@ -2636,8 +2916,7 @@ local function ConfigureCast(slot, alert)
   elseif rem.kind == "emergency" then
     -- (1.6.0) Drink/use the ARMED ladder item — the best in the
     -- bags when the slot was last configured out of combat.
-    local name = alert.armedItemId and C_Item.GetItemNameByID
-      and C_Item.GetItemNameByID(alert.armedItemId)
+    local name = alert.armedItemId and SafeItemName(alert.armedItemId)
     if name then
       slot:SetAttribute("type1", "item")
       slot:SetAttribute("item1", name)
@@ -2701,10 +2980,9 @@ local function ConfigureCast(slot, alert)
       -- item once in the custom's options; while it is
       -- carried (equipped counts) and no known spell
       -- resolved above, the click USES it.
-      local carried = C_Item and C_Item.GetItemCount
-        and (C_Item.GetItemCount(rem.useItemId, false) or 0) > 0
-      local name = carried and C_Item.GetItemNameByID
-        and C_Item.GetItemNameByID(rem.useItemId)
+      local carried = SafeCount(C_Item and C_Item.GetItemCount
+        and C_Item.GetItemCount(rem.useItemId, false)) > 0
+      local name = carried and SafeItemName(rem.useItemId)
       if name then
         slot:SetAttribute("type1", "item")
         slot:SetAttribute("item1", name)
@@ -2717,8 +2995,7 @@ local function ConfigureCast(slot, alert)
       -- item instead. Spell resolution above keeps precedence
       -- wherever a preset has both; wellrested and camp have
       -- no castList, so for them this is the only click action.
-      local name = C_Item.GetItemNameByID
-        and C_Item.GetItemNameByID(alert.useArmedId)
+      local name = SafeItemName(alert.useArmedId)
       if name then
         slot:SetAttribute("type1", "item")
         slot:SetAttribute("item1", name)
@@ -2744,7 +3021,7 @@ local function ConfigureCast(slot, alert)
       slot.castVerb = "cast"
     end
   elseif rem.kind == "item" and rem.itemId then
-    local name = C_Item.GetItemNameByID and C_Item.GetItemNameByID(rem.itemId)
+    local name = SafeItemName(rem.itemId)
     if name then
       slot:SetAttribute("type1", "item")
       slot:SetAttribute("item1", name)
@@ -2791,16 +3068,48 @@ local function ConfigureCast(slot, alert)
   elseif rem.kind == "pet" and rem.class == "HUNTER" then
     -- (1.6.44) The Hunter pet click (spec 3b): a dead pet
     -- is revived, a live-but-absent pet is called. Armed
-    -- only when the player knows the spell. The WARLOCK
-    -- pet deliberately gets no branch here: its re-summon
-    -- piece waits on the live summon-readability proof and
-    -- ships in a later build.
+    -- only when the player knows the spell.
     local spell = alert.petDead and "Revive Pet" or "Call Pet"
     if BRM.SpellKnownByName(spell) then
       slot:SetAttribute("type1", "spell")
       slot:SetAttribute("spell1", spell)
       slot.castText = BRM.SpellDisplayName(spell)
       slot.castVerb = "cast"
+    end
+  elseif rem.kind == "pet" and rem.class == "WARLOCK" then
+    -- (1.6.47) The Warlock pet click (spec requirement 3):
+    -- re-summon the LAST demon IRS saw this character
+    -- summon (CharDB lastPetSpell, learned from the
+    -- player's own UNIT_SPELLCAST_SUCCEEDED — the read the
+    -- Lab proved clean on this client, 2026-12-12). The
+    -- alert only exists when there is no living pet, so
+    -- this branch is the absent-pet click by construction.
+    -- No record (IRS has never seen a summon), a record
+    -- that is not a standard demon summon, or a summon the
+    -- character no longer knows: the slot stays honestly
+    -- inert, exactly as 1.6.44 left it — attributes were
+    -- cleared above and none are set. The cast is a secure
+    -- attribute configured here, out of combat, like every
+    -- other slot cast; the click hook never casts.
+    local rec = CharDB().lastPetSpell
+    if type(rec) == "table" and DEMON_SUMMON_IDS[rec.id]
+       and type(rec.name) == "string" then
+      local spell = SpellNameByID(rec.id)
+      if spell and not BRM.SpellKnownByID(rec.id) then
+        spell = nil
+      end
+      if not spell and BRM.SpellKnownByName(rec.name) then
+        spell = rec.name
+      end
+      if spell then
+        slot:SetAttribute("type1", "spell")
+        slot:SetAttribute("spell1", spell)
+        -- The tooltip names the PET, not the spell: with
+        -- the "summon" verb the line reads "Click to
+        -- summon Voidwalker".
+        slot.castText = spell:match("^Summon%s+(.+)$") or spell
+        slot.castVerb = "summon"
+      end
     end
   end
 end
@@ -3025,6 +3334,57 @@ function BRM.RefreshDisplay()
   end
 end
 
+-- ------------------------------------------------- pet summon memory ----
+
+-- (1.6.47) Learn the last demon a Warlock summoned, from the
+-- player's own UNIT_SPELLCAST_SUCCEEDED. The Lab's slice
+-- (Jason's rig, 2026-12-12) proved the event's arguments are
+-- fully readable on this client — a real Summon Voidwalker
+-- (697) captured with unit / castGUID / spellID all plain and
+-- the name resolving cleanly through C_Spell.GetSpellInfo.
+-- The read discipline is the proven one, and it fails CLOSED
+-- and silent: every value the record depends on must be a
+-- plain, non-secret, accessible value of the right type; the
+-- spell must be one of the four standard demon summons; the
+-- name must resolve through C_Spell. Anything else — a
+-- secret, a wrong type, a non-summon, another unit, another
+-- class — records NOTHING.
+local function PlainValue(v, want)
+  if type(v) ~= want then return false end
+  if IsSecret(v) then
+    return false
+  end
+  if canaccessvalue and not canaccessvalue(v) then
+    return false
+  end
+  return true
+end
+
+function BRM.RecordPetSummon(unit, castGUID, spellID)
+  if not PlainValue(unit, "string") or unit ~= "player" then
+    return false
+  end
+  if not PlainValue(castGUID, "string") then return false end
+  if not PlainValue(spellID, "number")
+     or not DEMON_SUMMON_IDS[spellID] then
+    return false
+  end
+  local _, class = UnitClass("player")
+  if not PlainValue(class, "string") then return false end
+  if class ~= "WARLOCK" then return false end
+  local info = SpellInfo(spellID)
+  if not info or not PlainValue(info.name, "string") then
+    return false
+  end
+  if info.spellID ~= nil
+     and (not PlainValue(info.spellID, "number")
+          or info.spellID ~= spellID) then
+    return false
+  end
+  CharDB().lastPetSpell = { id = spellID, name = info.name }
+  return true
+end
+
 -- ------------------------------------------------------------- events ----
 
 -- Expiry ticker: attached at PLAYER_LOGIN (peers gate work behind
@@ -3068,31 +3428,44 @@ ev:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
 -- pattern — the client then never even dispatches untracked units to
 -- us). Where RegisterUnitEvent is unavailable, fall back to plain
 -- registration and let the handler's own unit check do the filtering.
-local auraFiltered = false
+-- (1.6.47) RegisterUnitEvent holds at most TWO units per frame per
+-- event, and a later call REPLACES the earlier filter. The old
+-- shape — one frame, the call looped over 46 units — therefore
+-- ended up listening to the LAST unit only (raid40): UNIT_AURA
+-- for the player never arrived, the party scan never refreshed
+-- when Thaxtin applied a Soulstone, and the cached "missing"
+-- stood under a live buff (his report, 2026-12-19; the suite's
+-- stub accumulated the units instead of overwriting, so the
+-- bench never saw it — the stub models the real semantics now,
+-- and rows BT1/BT2 pin the live sequence). The aura event now
+-- rides one small frame PER UNIT (the shape Dashi's event
+-- module uses for exactly this reason), each forwarding into
+-- ev's handler. UNIT_HEALTH takes its two units in ONE call,
+-- which the API allows exactly.
+local function ForwardUnitEvent(_, event, arg1, arg2, arg3)
+  local h = ev:GetScript("OnEvent")
+  if h then h(ev, event, arg1, arg2, arg3) end
+end
+local auraFrames = 0
 if ev.RegisterUnitEvent then
   local units = { "player", "pet" }
   for i = 1, 4 do units[#units + 1] = "party" .. i end
   for i = 1, 40 do units[#units + 1] = "raid" .. i end
-  auraFiltered = true
   for _, u in ipairs(units) do
-    if not pcall(ev.RegisterUnitEvent, ev, "UNIT_AURA", u) then
-      auraFiltered = false
-      break
+    local f = CreateFrame("Frame")
+    if f and pcall(f.RegisterUnitEvent, f, "UNIT_AURA", u) then
+      f:SetScript("OnEvent", ForwardUnitEvent)
+      auraFrames = auraFrames + 1
     end
   end
 end
-if not auraFiltered then ev:RegisterEvent("UNIT_AURA") end
+if auraFrames == 0 then ev:RegisterEvent("UNIT_AURA") end
 local healthFiltered = false
 if ev.RegisterUnitEvent then
   -- (1.6.0) The player is a tracked health unit now too: the
   -- emergency consumable alerts are driven by UNIT_HEALTH(player).
-  healthFiltered = true
-  for _, u in ipairs({ "player", "pet" }) do
-    if not pcall(ev.RegisterUnitEvent, ev, "UNIT_HEALTH", u) then
-      healthFiltered = false
-      break
-    end
-  end
+  healthFiltered = pcall(ev.RegisterUnitEvent, ev,
+    "UNIT_HEALTH", "player", "pet")
 end
 if not healthFiltered then ev:RegisterEvent("UNIT_HEALTH") end
 local powerFiltered = false
@@ -3113,10 +3486,11 @@ if not powerFiltered then
   ev:RegisterEvent("UNIT_POWER_UPDATE")
   ev:RegisterEvent("UNIT_MAXPOWER")
 end
-ev:SetScript("OnEvent", function(_, event, arg1)
+ev:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
   if event == "PLAYER_LOGIN" then
     CharDB(); GlobalDB(); MakeDisplay()
     local _, class = UnitClass("player")
+    if IsSecret(class) then class = nil end -- concatenated below
     BRM.Print("loaded for " .. (class or "?") ..
       " — presets auto-applied. /irs for options.")
     -- (1.6.37) Once per update, right under the load
@@ -3147,6 +3521,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     RefreshFood()
     RefreshUseItems()
     RefreshStones()
+    RefreshSoulstone()
     RefreshPetFood()
     -- (1.6.39) A bar drag stopped by combat start finishes
     -- its stop here, now that the call is legal again.
@@ -3159,7 +3534,8 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     Rebuild()
   elseif event == "UNIT_AURA" then
     local unit = arg1
-    if type(unit) ~= "string" or not TrackedAuraUnit(unit) then
+    if type(unit) ~= "string" or IsSecret(unit)
+       or not TrackedAuraUnit(unit) then
       return -- not a unit we track: no scan, no rebuild (R2)
     end
     if unit == "player" then
@@ -3189,6 +3565,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     RefreshFood()
     RefreshUseItems()
     RefreshStones()
+    RefreshSoulstone()
     -- (1.6.11) The pet-food suggestion is a bag slice too: a
     -- looted haunch or a fed stack changes what Feed Pet
     -- should name.
@@ -3203,7 +3580,8 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     -- is a food candidate whose tooltip scan has not landed
     -- yet, re-run the food slices: a cold login read heals
     -- itself here instead of lasting the whole session.
-    if type(arg1) == "number" and Engine.foodTier[arg1] == nil
+    if type(arg1) == "number" and not IsSecret(arg1)
+       and Engine.foodTier[arg1] == nil
        and IsFoodItem(arg1) then
       RefreshFood()
       RefreshPetFood()
@@ -3215,13 +3593,13 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     RefreshPetFood()
     Rebuild()
   elseif event == "UNIT_HEALTH" then
-    if arg1 == "player" then
+    if not IsSecret(arg1) and arg1 == "player" then
       Rebuild() -- emergency thresholds read player health live (1.6.0)
-    elseif arg1 == "pet" then
+    elseif not IsSecret(arg1) and arg1 == "pet" then
       Rebuild() -- pet death lands here
     end
   elseif event == "UNIT_POWER_UPDATE" or event == "UNIT_MAXPOWER" then
-    if arg1 == "player" then
+    if not IsSecret(arg1) and arg1 == "player" then
       Rebuild() -- mana thresholds read player power live (1.6.1)
     end
   elseif event == "PLAYER_EQUIPMENT_CHANGED" then
@@ -3229,13 +3607,19 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     RefreshWeapon("off")
     Rebuild()
   elseif event == "UNIT_INVENTORY_CHANGED" then
-    if arg1 == "player" then
+    if not IsSecret(arg1) and arg1 == "player" then
       RefreshWeapon("main")
       RefreshWeapon("off")
       Rebuild()
     end
   elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-    if arg1 == "player" then
+    if not IsSecret(arg1) and arg1 == "player" then
+      -- (1.6.47) A finished demon summon is remembered for
+      -- the pet slot's re-summon click (the event's spell
+      -- arguments are arg2 = castGUID, arg3 = spellID; the
+      -- recorder validates every one of them and fails
+      -- closed on anything unreadable).
+      BRM.RecordPetSummon(arg1, arg2, arg3)
       -- A finished cast is how imbues land (and poison/oil
       -- applications with a cast): re-read the weapon slots.
       RefreshWeapon("main")

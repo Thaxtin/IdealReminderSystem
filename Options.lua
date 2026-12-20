@@ -13,6 +13,20 @@
 
 local BRM = BRM
 
+-- (1.6.47) Secret-guard sweep (the family rule, 2026-12-14): a
+-- game value is secret until proven plain, and comparing or
+-- storing a secret throws. These early helpers serve the code
+-- above the IsSecret local defined further down.
+local IsSecretAny = issecretvalue
+  and function(v) return issecretvalue(v) == true end
+  or function() return false end
+local function SafeItemName(id)
+  if not (C_Item and C_Item.GetItemNameByID) then return nil end
+  local ok, n = pcall(C_Item.GetItemNameByID, id)
+  if ok and type(n) == "string" and not IsSecretAny(n) then return n end
+  return nil
+end
+
 local panel, panelUnderlay, content = nil, nil, {}
 local currentTab = "reminders"
 -- Tab buttons by name, filled by BuildPanel; ShowTab (which
@@ -125,6 +139,25 @@ end
 -- in-game test). Everything below is laid out against INNER_W.
 local INNER_W = 532
 
+-- (1.2.0) The family text tiers (SOP §10): body cream for
+-- prose a player is meant to READ; landmark gold stays for
+-- headings, names and version numbers. Creamify paints a
+-- label body cream.
+local CREAM = { 0.92, 0.90, 0.84 }
+local LANDMARK = { 1, 0.82, 0 }
+local function Creamify(fs)
+  if fs and fs.SetTextColor then
+    fs:SetTextColor(CREAM[1], CREAM[2], CREAM[3])
+  end
+  return fs
+end
+local function Landmarkify(fs)
+  if fs and fs.SetTextColor then
+    fs:SetTextColor(LANDMARK[1], LANDMARK[2], LANDMARK[3])
+  end
+  return fs
+end
+
 -- A label that WRAPS inside the given width instead of running off
 -- the panel. All long strings (tab headers, notes, status lines) must
 -- go through here.
@@ -197,6 +230,88 @@ local function MakeScrollList(parent, topY, bottomOff, rowHeight)
     end
   end
   return list
+end
+
+-- Page scrolls (1.2.0): a ScrollFrame + child + the family's
+-- thin muted-gold scrollbar (the §8 pattern: the bar shows
+-- only when the content outgrows the page, and hides when it
+-- fits whole). About and What's New ride this — the About
+-- carries its scroll under the 2026-12-19 scroll ruling (the
+-- canonical content stays whole at the panel's size), and
+-- both pages reset to their top on show (ShowTab calls
+-- ResetTop). Registered in pageScrolls so LayoutPanel can
+-- re-width the child and re-height the bar on a resize.
+local pageScrolls = {}
+local function MakePageScroll(parent)
+  local sf = CreateFrame("ScrollFrame", nil, parent)
+  sf:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, 0)
+  sf:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", 0, 0)
+  local child = CreateFrame("Frame", nil, sf)
+  child:SetSize(INNER_W + 32, 600)
+  sf:SetScrollChild(child)
+  sf:EnableMouseWheel(true)
+  local bar = CreateFrame("Slider", nil, parent)
+  bar:SetOrientation("VERTICAL")
+  bar:SetSize(10, 200)
+  bar:SetPoint("TOPLEFT", parent, "TOPLEFT", INNER_W + 20, -8)
+  bar:SetMinMaxValues(0, 0)
+  bar:SetValueStep(1)
+  bar:SetValue(0)
+  local thumb = bar:CreateTexture(nil, "OVERLAY")
+  thumb:SetTexture("Interface\\Buttons\\WHITE8X8")
+  thumb:SetVertexColor(0.55, 0.48, 0.3)
+  thumb:SetSize(10, 36)
+  bar:SetThumbTexture(thumb)
+  bar:EnableMouseWheel(true)
+  local ps = { frame = sf, child = child, bar = bar, parent = parent }
+  local function maxScroll()
+    local ch = child:GetHeight() or 0
+    local vh = sf:GetHeight() or 0
+    return math.max(0, ch - vh)
+  end
+  function ps.Sync()
+    local m = maxScroll()
+    bar:SetMinMaxValues(0, m)
+    if (sf:GetVerticalScroll() or 0) > m then
+      sf:SetVerticalScroll(m)
+    end
+    bar._syncing = true
+    bar:SetValue(sf:GetVerticalScroll() or 0)
+    bar._syncing = false
+    bar:SetShown(m > 0)
+  end
+  function ps.ResetTop()
+    sf:SetVerticalScroll(0)
+    bar._syncing = true
+    bar:SetValue(0)
+    bar._syncing = false
+    ps.Sync()
+  end
+  sf:SetScript("OnMouseWheel", function(_, delta)
+    local m = maxScroll()
+    local v = (sf:GetVerticalScroll() or 0) - delta * 24
+    v = math.max(0, math.min(m, v))
+    sf:SetVerticalScroll(v)
+    bar._syncing = true
+    bar:SetValue(v)
+    bar._syncing = false
+    bar:SetShown(m > 0)
+  end)
+  bar:SetScript("OnMouseWheel", function(_, delta)
+    local m = maxScroll()
+    local v = (sf:GetVerticalScroll() or 0) - delta * 24
+    v = math.max(0, math.min(m, v))
+    sf:SetVerticalScroll(v)
+    bar._syncing = true
+    bar:SetValue(v)
+    bar._syncing = false
+  end)
+  bar:SetScript("OnValueChanged", function(_, value)
+    if bar._syncing then return end
+    sf:SetVerticalScroll(value)
+  end)
+  pageScrolls[#pageScrolls + 1] = ps
+  return ps
 end
 
 RenderList = function(list)
@@ -298,7 +413,9 @@ local function RowIconFor(rem)
     if C_Spell and C_Spell.GetSpellInfo then
       local ok, info = pcall(C_Spell.GetSpellInfo,
         (rem.castList and rem.castList[1]) or "Summon Imp")
-      if ok and type(info) == "table" and info.iconID then
+      if ok and type(info) == "table"
+         and type(info.iconID) == "number"
+         and not IsSecretAny(info.iconID) then
         return info.iconID
       end
     end
@@ -359,6 +476,15 @@ local function SubTextFor(rem)
       return rem.subShort or "Warns when none of them is up."
     end
     if rem.kind == "partybuff" then
+      -- (1.6.47) The Soulstone row tells the same story as
+      -- its slot: the buff is what's tracked, and a carried
+      -- stone is a state of its own — used on yourself when
+      -- solo, shown ready in a group.
+      if rem.key == "war_soulstone" then
+        -- One line only (the AL1 fit rule): the slot's own
+        -- tooltip carries the long version.
+        return "Covered while a member holds it; a stone alone doesn't count."
+      end
       return "Covered while a party or raid member holds it."
     end
     if rem.isCustom then
@@ -855,8 +981,7 @@ local function RenderReminders()
       if BRM.linkArmedFor == rem.customIndex then
         row.linkBtn:SetText("Linking… click item")
       elseif rem.useItemId then
-        local nm = (C_Item.GetItemNameByID
-          and C_Item.GetItemNameByID(rem.useItemId))
+        local nm = SafeItemName(rem.useItemId)
           or ("Item " .. rem.useItemId)
         row.linkBtn:SetText("Item: " .. nm)
       else
@@ -900,8 +1025,7 @@ local function RenderReminders()
           if f.itemId == rem.pinFood then pinName = f.name break end
         end
         if not pinName then
-          pinName = (C_Item.GetItemNameByID
-            and C_Item.GetItemNameByID(rem.pinFood))
+          pinName = SafeItemName(rem.pinFood)
             or ("Item " .. rem.pinFood)
         end
       end
@@ -1127,6 +1251,21 @@ end
 BRM.BuffAlreadyTracked = BuffAlreadyTracked
 
 local function AddCustomBuff(name, spellId, icon)
+  -- (1.6.47) Nothing secret is ever compared or persisted: the
+  -- name must be a plain string, and a secret/wrong-typed ID or
+  -- icon drops to nil (the custom then tracks by name) instead
+  -- of being keyed or written into the CharDB customs.
+  if IsSecretAny(name) then
+    return
+  end
+  if type(name) ~= "string" then return end
+  if spellId ~= nil and (type(spellId) ~= "number"
+     or IsSecretAny(spellId)) then
+    spellId = nil
+  end
+  if icon ~= nil and IsSecretAny(icon) then
+    icon = nil
+  end
   local cdb = BRM.CharDB()
   -- One guard for every entry point (list Add, Track Captured, Add
   -- By Name): never duplicate a preset or an existing custom.
@@ -1173,20 +1312,52 @@ local function CurrentPlayerAuras()
   local out = {}
   if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
     for i = 1, 40 do
-      local a = C_UnitAuras.GetAuraDataByIndex("player", i, "HELPFUL")
-      if not a then break end
-      if a.name then
-        local spellId = a.spellId
-        if spellId and IsSecret(spellId) then spellId = nil end
-        out[#out + 1] = {
-          name = a.name, spellId = spellId, icon = a.icon,
-          duration = a.duration or 0, expirationTime = a.expirationTime or 0,
-        }
+      local okA, a = pcall(C_UnitAuras.GetAuraDataByIndex,
+        "player", i, "HELPFUL")
+      if not okA then
+        break
       end
+      if not a then break end
+      -- (1.6.47) Every field is judged before it is copied: the
+      -- old read took name/icon/duration/expirationTime bare
+      -- (call not even pcall'd), and those copies were then
+      -- compared, shown as textures, stored as the pending
+      -- capture, and persisted into CharDB customs by
+      -- AddCustomBuff. Now the aura itself is read under a
+      -- pcall and each field rides along only when plain: the
+      -- name must be a plain string or the aura is skipped
+      -- entirely; the ID is a plain number or nil; the icon any
+      -- plain value; the timers plain numbers or 0. The source
+      -- rides along sanitised for the guided-link read.
+      local entry = nil
+      pcall(function()
+        local name = a.name
+        if IsSecret(name) then
+          return
+        end
+        if type(name) ~= "string" then return end
+        entry = { name = name }
+        local sid = a.spellId
+        entry.spellId = (type(sid) == "number"
+          and not IsSecret(sid)) and sid or nil
+        local ic = a.icon
+        entry.icon = (ic ~= nil and not IsSecret(ic)) and ic or nil
+        local dur = a.duration
+        entry.duration = (type(dur) == "number"
+          and not IsSecret(dur)) and dur or 0
+        local exp = a.expirationTime
+        entry.expirationTime = (type(exp) == "number"
+          and not IsSecret(exp)) and exp or 0
+        local src = a.sourceUnit
+        entry.sourceUnit = (type(src) == "string"
+          and not IsSecret(src)) and src or nil
+      end)
+      if entry then out[#out + 1] = entry end
     end
   end
   return out
 end
+BRM.CurrentPlayerAuras = CurrentPlayerAuras
 
 -- ------------------------------------------------ guided link (1.6.45) ----
 -- (1.6.45) Guided item-link at buff-custom creation (Jason's
@@ -1365,7 +1536,18 @@ local function ManualAddBuff(name)
   local info = nil
   if C_Spell and C_Spell.GetSpellInfo then
     local ok, res = pcall(C_Spell.GetSpellInfo, name)
-    if ok and type(res) == "table" and res.name then info = res end
+    if ok and type(res) == "table" and type(res.name) == "string"
+       and not IsSecret(res.name) then
+      -- (1.6.47) Only plain fields are carried into the add:
+      -- the ID and icon are keyed/stored by AddCustomBuff.
+      info = { name = res.name }
+      if type(res.spellID) == "number" and not IsSecret(res.spellID) then
+        info.spellID = res.spellID
+      end
+      if type(res.iconID) == "number" and not IsSecret(res.iconID) then
+        info.iconID = res.iconID
+      end
+    end
   end
   if not info then
     BRM.Print("couldn't find a spell named '" .. name ..
@@ -1454,22 +1636,34 @@ local function BagItems()
   local byId, order = {}, {}
   if not (C_Container and C_Container.GetContainerNumSlots) then return {} end
   for bag = 0, 4 do
-    local slots = C_Container.GetContainerNumSlots(bag) or 0
+    -- (1.6.47) Container reads sanitised at the source, as in
+    -- Core: the ID is keyed, the name stored and sorted, the
+    -- icon stored, the stack counted — all plain or absent.
+    local okS, slots = pcall(C_Container.GetContainerNumSlots, bag)
+    if not okS or type(slots) ~= "number" or IsSecret(slots) then
+      slots = 0
+    end
     for slot = 1, slots do
-      local info = C_Container.GetContainerItemInfo(bag, slot)
-      if info and info.itemID then
-        if not byId[info.itemID] then
-          byId[info.itemID] = {
-            itemId = info.itemID,
-            name = info.itemName or
-              (C_Item.GetItemNameByID and C_Item.GetItemNameByID(info.itemID))
-              or ("Item " .. info.itemID),
-            icon = info.iconFileID, count = 0,
+      local okI, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+      if okI and type(info) == "table"
+         and type(info.itemID) == "number"
+         and not IsSecret(info.itemID) then
+        local itemID = info.itemID
+        local nm = (type(info.itemName) == "string"
+          and not IsSecret(info.itemName)) and info.itemName or nil
+        local ic = (type(info.iconFileID) == "number"
+          and not IsSecret(info.iconFileID)) and info.iconFileID or nil
+        local sc = (type(info.stackCount) == "number"
+          and not IsSecret(info.stackCount)) and info.stackCount or 1
+        if not byId[itemID] then
+          byId[itemID] = {
+            itemId = itemID,
+            name = nm or SafeItemName(itemID) or ("Item " .. itemID),
+            icon = ic, count = 0,
           }
-          order[#order + 1] = byId[info.itemID]
+          order[#order + 1] = byId[itemID]
         end
-        byId[info.itemID].count = byId[info.itemID].count +
-          (info.stackCount or 1)
+        byId[itemID].count = byId[itemID].count + sc
       end
     end
   end
@@ -1951,12 +2145,15 @@ local function OnBagButtonClick(btn, button)
   if bag == nil or not slot then return end
   if not (C_Container and C_Container.GetContainerItemInfo) then return end
   local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
-  if not ok or not info or not info.itemID then return end
-  local name = info.itemName
-    or (C_Item and C_Item.GetItemNameByID
-        and C_Item.GetItemNameByID(info.itemID))
-    or ("Item " .. info.itemID)
-  QuickAddItem(info.itemID, name, info.iconFileID)
+  if not ok or type(info) ~= "table" then return end
+  -- (1.6.47) The pcall guarded the CALL; the fields get the
+  -- same treatment as the QA helpers above before any use.
+  local itemID = QAUsableNumber(info.itemID)
+  if not itemID then return end
+  local name = (type(info.itemName) == "string"
+    and canaccessvalue(info.itemName)) and info.itemName or nil
+  name = name or SafeItemName(itemID) or ("Item " .. itemID)
+  QuickAddItem(itemID, name, QAUsableNumber(info.iconFileID))
 end
 
 -- (1.6.31) The character-sheet surface — Jason asked for
@@ -2197,6 +2394,15 @@ local function ShowTab(name)
       else b._label:SetTextColor(0.70, 0.64, 0.55) end
     end
   end
+  -- (1.2.0) Scrolling pages open at their own top (SOP §9):
+  -- selecting About or What's New resets its scroll, so the
+  -- first thing seen is the page's head, never a leftover
+  -- position partway down.
+  if name == "about" and BRM._aboutScroll then
+    BRM._aboutScroll.ResetTop()
+  elseif name == "whatsnew" and BRM._whatsNewScroll then
+    BRM._whatsNewScroll.ResetTop()
+  end
   if name == "reminders" then RenderReminders()
   elseif name == "addbuff" then RenderAddBuff()
   elseif name == "additem" then RenderAddItem()
@@ -2234,7 +2440,7 @@ local wideLabels = {}
 -- from the panel's size, so growing the window shows more rows
 -- and wider text instead of dead space. Content geometry:
 -- width = panel - 16 (8px backdrop insets each side), height =
--- panel - 154 (100 top for title/tabs, 54 bottom for Close;
+-- panel - 154 (100 top for title/tabs, 54 bottom band;
 -- the top grew from 76 in 1.6.15 when the header banner did).
 local function LayoutPanel()
   if not panel then return end
@@ -2250,6 +2456,14 @@ local function LayoutPanel()
       contentW - 12, -list.topOff)
     list.bar:SetSize(10, vh)
     if list.fill then RenderList(list) end
+  end
+  for _, ps in ipairs(pageScrolls) do
+    ps.child:SetWidth(contentW)
+    ps.bar:ClearAllPoints()
+    ps.bar:SetPoint("TOPLEFT", ps.parent, "TOPLEFT",
+      contentW - 12, -8)
+    ps.bar:SetSize(10, contentH - 16)
+    ps.Sync()
   end
 end
 
@@ -2338,6 +2552,18 @@ local function BuildPanel()
   -- behind it as the opacity guarantee whatever this texture's
   -- own alpha does.
   panel:SetBackdropColor(0.38, 0.38, 0.38, 1.0)
+  -- (1.2.0) The §2 inner sheet (Family Panel SOP §2, HQ gate
+  -- catch 2026-12-19): a near-black sheet inside the frame,
+  -- IDLE's construction exactly — a colour texture on
+  -- BACKGROUND, inset 18 on every side. IRS's panel carried
+  -- the marble backdrop but never the sheet; the sheet is
+  -- the standard's inner surface, under the watermark and
+  -- every content frame.
+  local sheet = panel:CreateTexture(nil, "BACKGROUND")
+  sheet:SetPoint("TOPLEFT", 18, -18)
+  sheet:SetPoint("BOTTOMRIGHT", -18, 18)
+  sheet:SetColorTexture(0.04, 0.04, 0.05, 0.97)
+  BRM._panelSheet = sheet
   -- Nameplates over the panel (Fault 3, hardened 1.4.2): 1.4.1's
   -- DIALOG strata did NOT beat Forever's nameplates in Jason's
   -- retest — player and pet names drew all over the rows. TOOLTIP
@@ -2563,17 +2789,41 @@ local function BuildPanel()
   local subtitle = panel:CreateFontString(nil, "OVERLAY",
     "GameFontNormalSmall")
   subtitle:SetPoint("TOP", title, "BOTTOM", 0, -2)
-  subtitle:SetText("WoW Forever - buffs, enchants & items, never missed")
+  subtitle:SetText("Buffs, enchants & items, never missed")
   subtitle:SetTextColor(1, 0.87, 0.60)
   BRM._panelSubtitle = subtitle
 
-  local close = MakeButton(panel, "Close", 70, 22)
-  close:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -14, 12)
-  close:SetScript("OnClick", function()
+  -- (1.2.0) The house X (SOP §6) — the ONLY close: the
+  -- labelled bottom-right Close is out (the carve-out that
+  -- kept it is retired), and a 24x24 kit button wearing an
+  -- X in GameFontNormalLarge sits at TOPRIGHT (-6, -6).
+  -- Esc still closes via UISpecialFrames; the resize grip
+  -- below is unaffected.
+  local closeX = MakeButton(panel, "X", 24, 24)
+  closeX:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -6, -6)
+  if closeX._label then
+    closeX._label:SetFontObject("GameFontNormalLarge")
+  end
+  closeX:SetScript("OnClick", function()
     if CloseFoodMenu then CloseFoodMenu() end
     panel:Hide()
     if panelUnderlay then panelUnderlay:Hide() end
   end)
+  BRM._panelCloseX = closeX
+
+  -- (1.2.0) The footer (SOP §12, final form): the
+  -- signature line and nothing else — GameFontNormalSmall,
+  -- dim gold (0.62, 0.53, 0.36), bottom centre, width
+  -- limited to the panel so it cannot spill.
+  local footer = panel:CreateFontString(nil, "OVERLAY",
+    "GameFontNormalSmall")
+  footer:SetPoint("BOTTOM", panel, "BOTTOM", 0, 14)
+  footer:SetWidth(548)
+  footer:SetJustifyH("CENTER")
+  footer:SetText(
+    "An Ideal addon by Thaxtin — Ideal Reminder System (/irs)")
+  footer:SetTextColor(0.62, 0.53, 0.36)
+  BRM._panelFooter = footer
 
   local grip = CreateFrame("Button", nil, panel)
   grip:SetSize(16, 16)
@@ -2627,16 +2877,16 @@ local function BuildPanel()
 
   -- Reminders tab (header wraps to two lines at INNER_W, so the
   -- list starts lower than in 1.3.x)
-  wideLabels[#wideLabels + 1] = MakeWrappedLabel(content.reminders,
+  wideLabels[#wideLabels + 1] = Creamify(MakeWrappedLabel(content.reminders,
     "Enabled reminders for this character. 'warn s' = seconds before " ..
-    "expiry to start warning.", 16, -2, INNER_W, "GameFontNormalSmall")
+    "expiry to start warning.", 16, -2, INNER_W, "GameFontNormalSmall"))
   -- Scrolling list (1.5.0): the viewport fills the space between
   -- the header and the quick-add block, which is pinned to the
   -- BOTTOM of the tab (Fault 6) so it stays put at any panel
   -- size — bottomOff 64 reserves exactly that block.
   remList = MakeScrollList(content.reminders, -50, 64, 42)
-  local qaLabel = MakeWrappedLabel(content.reminders, "Add your own:",
-    16, 0, 200, "GameFontNormal")
+  local qaLabel = Creamify(MakeWrappedLabel(content.reminders,
+    "Add your own:", 16, 0, 200, "GameFontNormal"))
   qaLabel:ClearAllPoints()
   qaLabel:SetPoint("BOTTOMLEFT", content.reminders, "BOTTOMLEFT", 16, 46)
   local quickBox = CreateFrame("EditBox", nil, content.reminders,
@@ -2664,12 +2914,12 @@ local function BuildPanel()
   -- BOTTOM of the tab (1.5.0, same treatment as the Reminders
   -- quick-add) so the scroll list takes all the space above it
   -- at any panel size — bottomOff 150 reserves the block.
-  wideLabels[#wideLabels + 1] = MakeWrappedLabel(content.addbuff,
+  wideLabels[#wideLabels + 1] = Creamify(MakeWrappedLabel(content.addbuff,
     "Buffs on you right now, from anyone (yours or another " ..
     "player's) — click Add to track one. No typing, no IDs. " ..
     "Tip: Shift+Alt+click a buff on you, a spell in your " ..
     "spellbook, or an item in your bags to track it instantly.",
-    16, -2, INNER_W, "GameFontNormalSmall")
+    16, -2, INNER_W, "GameFontNormalSmall"))
   buffList = MakeScrollList(content.addbuff, -50, 150, 26)
   local learnBtn = MakeButton(content.addbuff, "Learn Next Buff", 130, 22)
   learnBtn:SetPoint("BOTTOMLEFT", content.addbuff, "BOTTOMLEFT", 16, 84)
@@ -2705,9 +2955,9 @@ local function BuildPanel()
   -- 1.4.0: the label gets its own line above the box — in 1.3.x the
   -- one-line label ran UNDER the edit box and the button hung off
   -- the panel's right edge (474 + 100 > content width).
-  local manualLabel = MakeWrappedLabel(content.addbuff,
+  local manualLabel = Creamify(MakeWrappedLabel(content.addbuff,
     "Or type a buff/spell name (checked before saving):", 16, 0,
-    INNER_W, "GameFontNormalSmall")
+    INNER_W, "GameFontNormalSmall"))
   manualLabel:ClearAllPoints()
   manualLabel:SetPoint("BOTTOMLEFT", content.addbuff, "BOTTOMLEFT",
     16, 42)
@@ -2728,13 +2978,13 @@ local function BuildPanel()
   -- Add Item tab. 1.4.0: the header wraps inside 400px so it can
   -- never reach the "New:" toggle at x=446 (in 1.3.x the one-line
   -- header ran straight through the button and off the panel).
-  MakeWrappedLabel(content.additem,
+  Creamify(MakeWrappedLabel(content.additem,
     "Items in your bags — click Add to track. Low warns when " ..
     "you run low; Goal alerts when you reach a farming target; " ..
     "CD watches a use item's cooldown and alerts when it's " ..
     "ready again. Set the number in the Reminders tab. Tip: " ..
     "Shift+Alt+click an item in your bags to track it instantly.",
-    16, -2, 400, "GameFontNormalSmall")
+    16, -2, 400, "GameFontNormalSmall"))
   local addModeBtn = MakeButton(content.additem, "New: Low", 110, 20)
   addModeBtn:SetPoint("TOPLEFT", content.additem, "TOPLEFT", 446, 0)
   addModeBtn:SetScript("OnClick", function(self)
@@ -2765,7 +3015,7 @@ local function BuildPanel()
     function(v) BRM.GlobalDB().pulseMissing = v; BRM.RefreshDisplay() end)
   pulseCheck:SetChecked(gdb.pulseMissing)
   MakeSectionHeader(content.settings, "DISPLAY", -94)
-  MakeLabel(content.settings, "Display scale:", 16, -120)
+  Creamify(MakeLabel(content.settings, "Display scale:", 16, -120))
   local scaleText = MakeLabel(content.settings,
     tostring(gdb.scale or 1), 130, -120)
   local sMinus = MakeButton(content.settings, "-", 24, 20)
@@ -2820,7 +3070,7 @@ local function BuildPanel()
     "Names next to icons (horizontal layout)", 16, -214,
     function(v) BRM.GlobalDB().showNames = v; BRM.RefreshDisplay() end)
   namesCheck:SetChecked(gdb.showNames)
-  MakeLabel(content.settings, "Icon size:", 16, -248)
+  Creamify(MakeLabel(content.settings, "Icon size:", 16, -248))
   local sizeBox = MakeEdit(content.settings, 40, 100, -244)
   sizeBox:SetText(tostring(gdb.iconSize or 36))
   local function commitSize()
@@ -2834,7 +3084,7 @@ local function BuildPanel()
     commitSize(); self:ClearFocus()
   end)
   sizeBox:SetScript("OnEditFocusLost", commitSize)
-  MakeLabel(content.settings, "Spacing:", 170, -248)
+  Creamify(MakeLabel(content.settings, "Spacing:", 170, -248))
   local spacingBox = MakeEdit(content.settings, 40, 240, -244)
   spacingBox:SetText(tostring(gdb.spacing or 4))
   local function commitSpacing()
@@ -2853,8 +3103,8 @@ local function BuildPanel()
     "Click a reminder to cast it", 16, -304,
     function(v) BRM.GlobalDB().clickCast = v; BRM.Evaluate() end)
   clickCastCheck:SetChecked(gdb.clickCast)
-  MakeLabel(content.settings, "Hide reminders:", 16, -334,
-    "GameFontNormal")
+  Creamify(MakeLabel(content.settings, "Hide reminders:", 16, -334,
+    "GameFontNormal"))
   local hideCombatCheck = MakeCheck(content.settings, "In combat",
     16, -356, function(v)
       BRM.GlobalDB().hideCombat = v; BRM.RefreshDisplay()
@@ -2895,6 +3145,19 @@ local function BuildPanel()
     hideMountedCheck = hideMountedCheck, sizeBox = sizeBox,
     spacingBox = spacingBox, minimapCheck = minimapCheck,
   }
+  -- (1.2.0) Settings labels wear body cream (SOP §§10/12):
+  -- the checkbox texts and the value readout; the section
+  -- separators above stay gold, and the kit buttons keep
+  -- the kit's pale-gold labels (§7).
+  for _, k in ipairs({ "sound", "pulseCheck", "namesCheck",
+      "clickCastCheck", "hideCombatCheck", "hideRestingCheck",
+      "hideTaxiCheck", "hideMountedCheck", "minimapCheck" }) do
+    local c = BRM._settingsControls[k]
+    if c and c.Text and c.Text.SetTextColor then
+      c.Text:SetTextColor(CREAM[1], CREAM[2], CREAM[3])
+    end
+  end
+  Creamify(BRM._settingsControls.scaleText)
   -- (1.6.22) The two note blocks that used to sit at the
   -- bottom of this tab moved to About — the section headers
   -- needed their room, and notes are reading matter, not
@@ -2904,9 +3167,26 @@ local function BuildPanel()
   -- page's text — no saved variables, no controls. The heading
   -- reads the version from BRM.VERSION at build time, so the
   -- page can never drift from the build it ships in.
-  local aboutHeading = MakeLabel(content.about,
-    BRM.TITLE .. " " .. BRM.VERSION, 16, -10, "GameFontNormalLarge")
-  MakeLabel(content.about, "Author: Thaxtin", 16, -44)
+  -- (1.2.0) The About page SCROLLS (the 2026-12-19 scroll
+  -- ruling): the full master content rides a scroll child
+  -- at the panel's existing size — canonical lines whole,
+  -- the family section flowing inside the scroll (entries
+  -- stack by measured height, never fixed positions), and
+  -- the page resets to its top on show (ShowTab). Text
+  -- tiers (§10): the heading and the family names wear
+  -- landmark gold; everything read wears body cream.
+  local aboutScroll = MakePageScroll(content.about)
+  local aboutChild = aboutScroll.child
+  BRM._aboutScroll = aboutScroll
+  BRM._aboutScrollChild = aboutChild
+  local function flowH(fs, fallback)
+    local h = fs and fs.GetHeight and fs:GetHeight()
+    if type(h) ~= "number" or h <= 0 then h = fallback end
+    return h
+  end
+  local aboutHeading = Landmarkify(MakeLabel(aboutChild,
+    BRM.TITLE .. " " .. BRM.VERSION, 16, -10, "GameFontNormalLarge"))
+  Creamify(MakeLabel(aboutChild, "Author: Thaxtin", 16, -44))
   -- (1.6.26) Jason, on the About page in game: "can we make
   -- the About font a bit bigger — it's a bit small and we
   -- have plenty of room." Every body label steps up from
@@ -2915,84 +3195,145 @@ local function BuildPanel()
   -- shift down a few px to pay for the taller lines; the
   -- page still ends well above the content frame's bottom.
   local aboutBody = {}
-  local abDesc = MakeWrappedLabel(content.about,
+  local abDesc = Creamify(MakeWrappedLabel(aboutChild,
     "Lightweight buff, weapon-enchant and item reminders for WoW " ..
     "Forever. Auto class presets, party Soulstone tracking, and " ..
     "click-to-add custom reminders — no IDs to type.",
-    16, -70, INNER_W, "GameFontNormal")
+    16, -70, INNER_W, "GameFontNormal"))
   wideLabels[#wideLabels + 1] = abDesc
   aboutBody[#aboutBody + 1] = abDesc
-  local abLicense = MakeLabel(content.about,
+  -- The blocks below FLOW: each offset derives from the
+  -- previous block's measured height plus a visible gap
+  -- (the master's build note — entries stack and push the
+  -- notes and pointer down, never fixed positions).
+  local flowY = -70 - flowH(abDesc, 54) - 14
+  local abLicense = Creamify(MakeLabel(aboutChild,
     "MIT License — Copyright (c) 2026 Thaxtin",
-    16, -126, "GameFontNormal")
+    16, flowY, "GameFontNormal"))
   aboutBody[#aboutBody + 1] = abLicense
   -- (1.6.41) The shared help line (About master; Jason
   -- approved it 2026-12-05, wording corrected the same
   -- day): verbatim on every Ideal addon, after the
-  -- license, before the family section. Everything
-  -- below shifts down 18 to pay for it; the pointer
-  -- still ends ~30px above the Close band.
-  local abHelp = MakeWrappedLabel(content.about,
+  -- license, before the family section.
+  flowY = flowY - 26
+  local abHelp = Creamify(MakeWrappedLabel(aboutChild,
     "Questions or bugs: leave a comment on this addon's "
       .. "CurseForge page.",
-    16, -144, INNER_W, "GameFontNormal")
+    16, flowY, INNER_W, "GameFontNormal"))
   wideLabels[#wideLabels + 1] = abHelp
   aboutBody[#aboutBody + 1] = abHelp
-  MakeLabel(content.about, "Other Ideal addons:", 16, -180)
-  local abIdle = MakeWrappedLabel(content.about,
-    "Ideal Dungeon Level Explorer (IDLE) — dungeon timing at a " ..
-    "glance: the level you can pick up ALL of a dungeon's quests, " ..
-    "and the level you can realistically complete them all. Opens " ..
-    "from its minimap button (the Dungeon Finder eye).",
-    16, -204, INNER_W, "GameFontNormal")
-  wideLabels[#wideLabels + 1] = abIdle
-  aboutBody[#aboutBody + 1] = abIdle
+  flowY = flowY - flowH(abHelp, 18) - 18
+  Landmarkify(MakeLabel(aboutChild, "Other Ideal addons:", 16, flowY,
+    "GameFontNormal"))
+  flowY = flowY - 24
+  -- The family section (About master, canonical lines
+  -- verbatim): PUBLISHED addons only, never IRS itself.
+  -- Each entry's name wears landmark gold inline; the
+  -- description stays body cream.
+  local FAMILY = {
+    { "Ideal Dungeon Level Explorer (IDLE)",
+      "dungeon timing at a glance: the level you can pick up " ..
+      "ALL of a dungeon's quests, and the level you can " ..
+      "realistically complete them all. Opens from its minimap " ..
+      "button (the Dungeon Finder eye)." },
+    { "Ideal One-Click Purveyor, Evaluator & Net (IOPEN)",
+      "Shows whether the profession items in your bags are " ..
+      "worth more disenchanted or sold — labelled prices on " ..
+      "every bag tooltip, and one click to process them." },
+    { "Ideal Monster Observation Bank (IMOB)",
+      "Quietly learns the truth about WoW Forever mobs — " ..
+      "what they cast, what they drop, and whether they " ..
+      "run — from real fights, and banks it for your " ..
+      "tooltips." },
+    { "Ideal Gold Overview, Live Display (IGOLD)",
+      "Your gold, day by day: today's net, yesterday, this " ..
+      "week and this month, every character's balance and " ..
+      "the all-characters total." },
+  }
+  for _, fam in ipairs(FAMILY) do
+    local e = Creamify(MakeWrappedLabel(aboutChild,
+      "|cffffd200" .. fam[1] .. "|r — " .. fam[2],
+      16, flowY, INNER_W, "GameFontNormal"))
+    wideLabels[#wideLabels + 1] = e
+    aboutBody[#aboutBody + 1] = e
+    flowY = flowY - flowH(e, 54) - 16
+  end
   -- (1.6.22) The notes from the Settings tab's old bottom,
   -- moved here to make room for its section headers.
-  local abNote1 = MakeWrappedLabel(content.about,
+  local abNote1 = Creamify(MakeWrappedLabel(aboutChild,
     "Moving the bar: right-click and drag the reminder bar to move " ..
     "it; the position saves when you let go. Casting is left-click " ..
-    "only — a right-click never casts.", 16, -278, INNER_W,
-    "GameFontNormal")
+    "only — a right-click never casts.", 16, flowY, INNER_W,
+    "GameFontNormal"))
   wideLabels[#wideLabels + 1] = abNote1
   aboutBody[#aboutBody + 1] = abNote1
-  local abNote2 = MakeWrappedLabel(content.about,
+  flowY = flowY - flowH(abNote1, 54) - 16
+  local abNote2 = Creamify(MakeWrappedLabel(aboutChild,
     "Notes: click an icon to recast where possible. Icons that first " ..
     "appear during combat become clickable only after combat ends — " ..
     "that is a client restriction, not a bug. During combat the game " ..
     "hides buff details, so reminders never falsely report 'missing' " ..
-    "mid-fight.", 16, -336, INNER_W, "GameFontNormal")
+    "mid-fight.", 16, flowY, INNER_W, "GameFontNormal"))
   wideLabels[#wideLabels + 1] = abNote2
   aboutBody[#aboutBody + 1] = abNote2
+  flowY = flowY - flowH(abNote2, 72) - 16
   -- (1.6.37) The What's New list lived at the bottom of
-  -- this page; (1.6.40) it moved to its own tab (below) —
-  -- a two-line entry had pushed its last line under the
-  -- Close button (Jason's screenshot, 2026-12-05), and
-  -- the house pattern gives the list a page of its own.
+  -- this page; (1.6.40) it moved to its own tab (below).
   -- What stays here is the pointer, as on IDLE's About.
-  local abPointer = MakeLabel(content.about,
+  local abPointer = Creamify(MakeLabel(aboutChild,
     "What changed in each build: see the What's New tab.",
-    16, -406, "GameFontNormal")
+    16, flowY, "GameFontNormal"))
   aboutBody[#aboutBody + 1] = abPointer
+  aboutChild:SetSize(INNER_W + 32, -flowY + flowH(abPointer, 18) + 24)
+  aboutScroll.Sync()
   BRM._aboutBodyLabels = aboutBody
   BRM._aboutPage = content.about
   BRM._aboutHeading = aboutHeading
 
   -- (1.6.40) What's New tab (house rule 17): the recent
-  -- builds, newest first, as DATA — when a build ships,
-  -- its entry is prepended here and the oldest falls
-  -- off; six entries is what the page comfortably fits.
-  -- The current build's entry matches BRM.WHATSNEW (the
-  -- chat line) and its CHANGELOG section — same words,
-  -- so the three never drift. Rendered IDLE-style: gold
-  -- version, entry text, a blank line between entries.
+  -- builds, newest first, as DATA. Rendered IDLE-style:
+  -- gold version, entry text, a blank line between
+  -- entries. The current build's entry matches
+  -- BRM.WHATSNEW (the chat line) and its CHANGELOG
+  -- section — same words, so the three never drift.
+  -- (1.2.0) The page starts at publish (SOP §11): only
+  -- PUBLISHED releases appear, in the re-based line
+  -- (launch 1.0.0, then 1.1.0, 1.1.1 — the desk's
+  -- published-releases record), capped at five, with the
+  -- Published line anchoring the
+  -- bottom ("Published December 6, 2026" — the stores'
+  -- date for the launch file). Pre-publish build history
+  -- (the 1.6.42–1.6.44 entries this list used to carry)
+  -- lives in the repo changelog, never here. Two-tier
+  -- text: version numbers in landmark gold, entry bodies
+  -- in body cream. The
+  -- page scrolls and resets to its top on show, like
+  -- About.
   local WHATS_NEW = {
-    { "1.6.46", "Fix: clicking the Firestone / Spellstone "
+    { "1.2.0", "New: the Warlock pet reminder can "
+      .. "re-summon your demon — after IRS has seen you "
+      .. "summon one, clicking the reminder casts that "
+      .. "same summon again when your pet is gone. "
+      .. "The Soulstone reminder now works solo, and "
+      .. "only the buff itself counts as coverage — a "
+      .. "stone in your bags is the click's tool, not "
+      .. "coverage. "
+      .. "Also: right-clicking the Titan bar button now "
+      .. "opens its menu, the minimap button has a "
+      .. "right-click menu of its own (open the panel, "
+      .. "sound and pulse ticks), and the panel wears "
+      .. "the family basics — the house X close, cream "
+      .. "reading text with gold landmarks, a scrolling "
+      .. "About page naming the published Ideal addons, "
+      .. "and a What's New page that starts at publish. "
+      .. "The Firestone / Spellstone reminder now wears "
+      .. "the icon of the stone its click will use." },
+    { "1.1.1", "Fix: clicking the Firestone / Spellstone "
       .. "reminder no longer opens your character window "
       .. "— on this client that was causing errors in the "
       .. "game's own health text. The click still uses the "
       .. "stone; open the window with C as usual." },
-    { "1.6.45", "New: tracking a buff that comes from an "
+    { "1.1.0", "New: tracking a buff that comes from an "
       .. "item got easier — Shift+Alt+click the buff on "
       .. "you and, when it isn't a spell you know and the "
       .. "buff is your own, the addon asks you to "
@@ -3001,34 +3342,25 @@ local function BuildPanel()
       .. "note's × closes it without linking. The Link "
       .. "item button on the Reminders tab still links "
       .. "one later." },
-    { "1.6.44", "New: reminder clicks do more — the "
-      .. "Healthstone and Soulstone reminders conjure on "
-      .. "click, Firestone / Spellstone uses a carried "
-      .. "stone or summons one, a Hunter's pet reminder "
-      .. "calls or revives the pet, and a custom buff can "
-      .. "be linked to an item so its click uses that "
-      .. "item. A custom reminder whose buff is not a "
-      .. "spell you know no longer promises a cast." },
-    { "1.6.43", "New: you can hide the minimap button "
+    { "1.0.0", "New: you can hide the minimap button "
       .. "— untick 'Show the minimap button' in "
       .. "Settings; /irs still opens the panel." },
-    { "1.6.42", "Fix: the Emergency: Healing Potion row "
-      .. "shows its potion icon again. The game itself "
-      .. "answers with a question-mark picture for the "
-      .. "newest potions; the reminder now skips past "
-      .. "it." },
-    { "1.6.41", "Fix: the Emergency: Healing Potion row "
-      .. "shows its potion icon again, not a question "
-      .. "mark." },
   }
+  local wnScroll = MakePageScroll(content.whatsnew)
+  BRM._whatsNewScroll = wnScroll
+  BRM._whatsNewScrollChild = wnScroll.child
   local wnParts = {}
   for _, e in ipairs(WHATS_NEW) do
     wnParts[#wnParts + 1] = "|cffffd200" .. e[1] .. "|r  " .. e[2]
   end
-  local wnLabel = MakeWrappedLabel(content.whatsnew,
+  wnParts[#wnParts + 1] =
+    "|cffffd200Published December 6, 2026|r"
+  local wnLabel = Creamify(MakeWrappedLabel(wnScroll.child,
     table.concat(wnParts, "\n\n"), 16, -16, INNER_W,
-    "GameFontNormal")
+    "GameFontNormal"))
   wideLabels[#wideLabels + 1] = wnLabel
+  wnScroll.child:SetSize(INNER_W + 32, 640)
+  wnScroll.Sync()
   BRM._whatsNewLabel = wnLabel
   BRM._whatsNewPage = content.whatsnew
   BRM._whatsNewEntries = WHATS_NEW

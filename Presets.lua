@@ -90,23 +90,30 @@
 BRM = BRM or {}
 BRM.NAME = "IdealReminderSystem"
 BRM.TITLE = "Ideal Reminder System"
--- (Shipping build: the clean release number. The test
--- build carried Jason's T marker while it was out for
--- live testing, so it could never be mistaken for the
--- shipped build in game; the marker drops here.)
-BRM.VERSION = "1.6.46"
--- (1.6.46) The what's-new one-liner for THIS build: printed
+-- (Test build: Jason's T marker, so a build out for live
+-- testing can never be mistaken for the shipped build in
+-- game; the marker drops for the shipping build.)
+BRM.VERSION = "1.2.0"
+-- (1.6.47) The what's-new one-liner for THIS build: printed
 -- once in chat on the first login after an update (see
 -- BRM.CheckVersionNote in Core.lua) and mirrored at the
--- top of the About tab's What's New list. One plain
--- sentence, naming the change and where it lives —
+-- top of the About tab's What's New list. Plain
+-- sentences, naming the changes and where they live —
 -- rewritten every build, never accumulated here (the
 -- About list carries the recent history).
-BRM.WHATSNEW = "Fix: clicking the Firestone / Spellstone "
-  .. "reminder no longer opens your character window — "
-  .. "on this client that was causing errors in the "
-  .. "game's own health text. The click still uses the "
-  .. "stone; open the window with C as usual."
+BRM.WHATSNEW = "New: the Warlock pet reminder can "
+  .. "re-summon your demon — after IRS has seen you "
+  .. "summon one, clicking the reminder casts that same "
+  .. "summon again when your pet is gone. "
+  .. "The Soulstone reminder now works solo, and only "
+  .. "the buff itself counts as coverage — a stone in "
+  .. "your bags is the click's tool, not coverage. "
+  .. "Also: right-clicking the Titan bar button now "
+  .. "opens its menu, the minimap button has a "
+  .. "right-click menu of its own, and the panel wears "
+  .. "the family basics — the house X, cream reading "
+  .. "text, and an About page naming the published "
+  .. "Ideal addons."
 
 BRM.Presets = {
   -- ================= Universal (every class) =================
@@ -349,17 +356,35 @@ BRM.Presets = {
     spells = { 687, 696, 706, 1086, 11733, 11734, 11735 } },
   { key = "war_soulstone", class = "WARLOCK", kind = "partybuff", label = "Soulstone",
     names = { "Soulstone Resurrection" }, warn = 300, iconSpell = 20707,
+    -- (1.6.47) The buff's OWN spell IDs, one per stone rank
+    -- (Forever peer data: LibClassicDurations lists exactly
+    -- these five as the Soulstone Resurrection buff, 1800s).
+    -- They ride their own field, NOT `spells`: `spells` also
+    -- feeds cast resolution and the icon walk, and these IDs
+    -- are not castable. RemIDSet folds auraIds into the
+    -- match set, so coverage reads by ID even when the
+    -- aura's reported name does not match `names` — Thaxtin's
+    -- live case, 2026-12-19 (buff up on him, slot still
+    -- offering; the name path alone read him as missing).
+    auraIds = { 20707, 20762, 20763, 20764, 20765 },
     -- (1.6.33) Learn-gate: silent until Create Soulstone is known
     -- (Forever: one spell, five ranks, from level 18). Ungated,
     -- this nagged from level 1 — John's level 8 report.
     requiresSpell = "Create Soulstone",
+    -- (1.6.47) The carried stone (Thaxtin, live, 2026-12-19):
+    -- a stone in the bags does NOT soften the state — the
+    -- buff is the satisfaction, as a carried Spellstone is
+    -- not a weapon enchant (his model, settled the same day,
+    -- replacing the morning's green "ready" half-state). The
+    -- state stays "missing"; the carried stone only picks
+    -- the click — solo it uses the stone on the player,
+    -- grouped the slot stays inert (Core's RefreshSoulstone
+    -- + the Rebuild/ConfigureCast war_soulstone branches).
     -- (1.6.44) Click-to-create: the slot's click conjures a
-    -- fresh stone (ConfigureCast's rem.cast path). Deliberately
-    -- NO spells list here: on a partybuff preset the spells
-    -- field feeds the aura-ID matching (RemIDSet) that the
-    -- 1.6.38 party scan depends on, and the create spell's IDs
-    -- are not the aura's — the name cast lands the top rank
-    -- by the client's own multi-rank rule.
+    -- fresh stone (ConfigureCast's rem.cast path). The create
+    -- spell's IDs are deliberately NOT in the match set —
+    -- they are not the aura's; the name cast lands the top
+    -- rank by the client's own multi-rank rule.
     cast = "Create Soulstone" },
   { key = "war_weapon", class = "WARLOCK", kind = "weapon", hand = "main",
     -- (1.6.33) Label leads with the stones themselves: as "Weapon
@@ -432,6 +457,10 @@ BRM.Presets = {
   { key = "war_figurine", class = "WARLOCK", kind = "item", label = "Demonic Figurine",
     -- (1.6.33) Learn-gate: the figurine is Ritual of Doom's reagent.
     items = { 16583 }, min = 1, requiresSpell = "Ritual of Doom" },
+  -- (1.6.47) The pet slot's click re-summons the last demon
+  -- IRS saw this character summon (CharDB lastPetSpell —
+  -- see BRM.RecordPetSummon in Core); until it has seen
+  -- one, the slot stays view-only.
   { key = "war_pet", class = "WARLOCK", kind = "pet", label = "Pet (demon)", warn = 60 },
 
   -- ================= Druid =================

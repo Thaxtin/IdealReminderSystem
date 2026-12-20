@@ -1,17 +1,23 @@
 # Ideal Reminder System
 
-**Status:** 1.6.41 — current build, live-tested on WoW Forever 1.60.1.
+**Status:** 1.2.0 — current build, for WoW Forever 1.60.1 (live on CurseForge and Wago).
 
 **Holding pen** — known items waiting on a live in-game check
 (nothing here is guessed at or shipped on a guess):
 - The Warlock Infernal Stone reminder gates on the spell name
   "Summon Infernal"; Forever's sources call that spell "Inferno".
-  If the live name differs, that one reminder stays silent until
-  the spellbook census settles the name.
+  Settled 2026-12-13: neither it nor Ritual of Doom is learned
+  at any trainer (demon trainer's full 59-grimoire stock and
+  the class trainer's 80 services both captured live; neither
+  spell appears). Where they come from is an open research
+  question; until the live spell name is known, that one
+  reminder stays silent.
 - The Hunter Feed Pet preset has not yet been exercised live —
   the first Hunter to run it (a guildmate's alt) is its test.
 - The Ankh stack size in the research notes is single-sourced;
   one glance at a reagent vendor settles it.
+
+**Ideal Reminder System (IRS) — the addon that audits your reminders.**
 
 Lightweight buff, weapon-enchant, supply and pet reminders for
 **WoW Forever** — one clickable icon appears only when something
@@ -27,9 +33,12 @@ see it. No libraries, no dependencies. MIT License — Copyright
   Fortitude, Mark of the Wild, and so on — plus the universal set
   (Camp Benefits, Well Fed, Sleeping Bag / Well Rested).
 - **Warlock extras:** Soulstone tracked **on whoever holds it** in your
-  party (the icon names the holder and the time left), a main-hand
+  party — or on you when you're solo (the icon names the holder and
+  the time left), a main-hand
   weapon-enchant reminder (Firestone/Spellstone), Healthstone and
-  Soul Shard bag counts, and a pet reminder. Soul Shards can also
+  Soul Shard bag counts, and a pet reminder — once IRS has seen
+  you summon a demon, clicking the pet reminder re-summons that
+  same demon when your pet is gone. Soul Shards can also
   **trim to a cap**: tick "trim" on the Soul Shards row and the bar
   icon deletes one excess shard per click (the game only allows
   deleting inside a real click — one per click, never automatic).
