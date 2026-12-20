@@ -1,0 +1,6 @@
+package-as: IdealReminderSystem
+
+enable-nolib-creation: no
+
+ignore:
+  - .github
