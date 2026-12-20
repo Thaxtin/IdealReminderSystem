@@ -118,7 +118,7 @@ local function SanitizeGlobalDB(db)
   if type(db.relPoint) ~= "string" then db.relPoint = nil end
   if type(db.x) ~= "number" then db.x = nil end
   if type(db.y) ~= "number" then db.y = nil end
-  -- (1.2.0) Purge: the test builds' anomaly log lived in
+  -- (1.2.1) Purge: the test builds' anomaly log lived in
   -- this store (db.testLog); the logging machinery is gone
   -- from the shipping build, and any log a test build banked
   -- here is dropped, so the shipping file carries none.
@@ -1600,6 +1600,32 @@ local function TierFromLines(lines)
   return nil
 end
 
+-- (1.2.1) A read that found no tier is only a VERDICT
+-- when the item's Use block was in front of us. Every
+-- eatable food and drink carries a "Use:" line, so a
+-- read whose lines hold none has not finished landing:
+-- the header lines (the item's name, its Requires
+-- Level line — two lines, no "Retrieving" placeholder)
+-- can arrive while the green Use text is still on its
+-- way. That half-landed read passed TipReadOK, found
+-- no tier, and was latched as "not food" for the whole
+-- session — Thaxtin's 13 cooked Bristle Whisker
+-- Catfish, live, 2026-12-20, while the Well Fed slot
+-- read "No suitable food in bags" — and both heals
+-- (the item-info event, the deferred login retry) key
+-- on the tier still being unclassified, so neither
+-- could ever see it. A drink whose Use block promises
+-- mana instead of health or Well Fed is a genuine nil
+-- tier and still latches, exactly as before.
+local function LinesCarryUse(lines)
+  for _, txt in ipairs(lines) do
+    if txt:lower():find("use:", 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
 local function FoodTierFor(itemID, bag, slot)
   local cached = Engine.foodTier[itemID]
   if cached ~= nil then return cached or nil end
@@ -1621,8 +1647,13 @@ local function FoodTierFor(itemID, bag, slot)
       if okS then
         local lines = ScanTipLines()
         if TipReadOK(lines) then
-          read = true
           tier = TierFromLines(lines)
+          -- (1.2.1) A tier found always counts as read;
+          -- a nil tier counts only when the Use block
+          -- was in the lines (LinesCarryUse above).
+          if tier ~= nil or LinesCarryUse(lines) then
+            read = true
+          end
         end
       end
       if tier == nil and scanTip.SetHyperlink then
@@ -1632,8 +1663,19 @@ local function FoodTierFor(itemID, bag, slot)
         if okH then
           local lines = ScanTipLines()
           if TipReadOK(lines) then
-            read = true
-            tier = TierFromLines(lines)
+            -- (1.2.1) Judged on THIS read's lines, the
+            -- same way as the bag read: a tier found
+            -- lands, a nil tier counts only with the
+            -- Use block present — and a complete bag
+            -- read's verdict (read already true) stands
+            -- whatever this read shows.
+            local t2 = TierFromLines(lines)
+            if t2 ~= nil then
+              tier = t2
+              read = true
+            elseif LinesCarryUse(lines) then
+              read = true
+            end
           end
         end
       end
@@ -1643,6 +1685,9 @@ local function FoodTierFor(itemID, bag, slot)
   -- (1.6.35) Only a scan that actually READ the item may be
   -- remembered; a cold read stays uncached so the next refresh
   -- tries again.
+  -- (1.2.1) For a nil tier, "read" now also requires the
+  -- Use block (LinesCarryUse above): a half-landed read
+  -- is no more a verdict than a blank one.
   if read then Engine.foodTier[itemID] = tier or false end
   return tier
 end
@@ -1699,6 +1744,40 @@ local function RefreshFood()
   Engine.foodList = ScanFoods()
 end
 BRM.RefreshFood = RefreshFood
+
+-- (1.2.1) True when the food list is empty AND at least one
+-- bag slot holds a food candidate whose tooltip classification
+-- has never landed (Engine.foodTier[id] still nil — a cold
+-- read). That is the first-open shape: at PLAYER_LOGIN the
+-- client often has not loaded the item tooltip text yet, so
+-- the login scan reads every food blank, builds an empty
+-- list, and the Well Fed slot shows "Missing" with nothing
+-- to eat (Thaxtin, live, 2026-12-20 — to a John it reads as
+-- a broken feature, and it is the first thing the addon
+-- shows him). The GET_ITEM_INFO_RECEIVED heal only covers
+-- items whose details land after the scan with the tier
+-- still uncached, and the food slice never re-reads on the
+-- ticker, so nothing repaired it until a bag change or
+-- combat end. The deferred re-scan at PLAYER_LOGIN (riding
+-- the ticker, below) is armed only in this exact shape.
+local function UnclassifiedFoodCandidate()
+  if Engine.foodList and #Engine.foodList > 0 then return false end
+  if not (C_Container and C_Container.GetContainerNumSlots) then
+    return false
+  end
+  for bag = 0, 4 do
+    local slots = ContainerSlots(bag)
+    for slot = 1, slots do
+      local info = ContainerInfo(bag, slot)
+      if info and info.itemID
+         and Engine.foodTier[info.itemID] == nil
+         and IsFoodItem(info.itemID) then
+        return true
+      end
+    end
+  end
+  return false
+end
 
 function BRM.GetFoodChoices()
   if not Engine.foodList then RefreshFood() end
@@ -2001,6 +2080,27 @@ local function PetFeedState(rem)
   return state, mood, pct
 end
 
+-- (1.2.1) The holder's full name. On Forever, UnitName
+-- returns the surname as its SECOND value; a single-value
+-- read silently drops it, so a holder named "Jane Doe"
+-- painted as just "Jane" (family catch at IMAGE's desk,
+-- 2026-12-19). Both returns get the same guard discipline
+-- as every other API value here: each must be a plain,
+-- non-secret string before it is used, and on any doubt
+-- this returns nil and the caller falls back to the unit
+-- token, exactly as the single-value read did.
+local function FullUnitName(unit)
+  local first, surname = UnitName(unit)
+  if type(first) ~= "string" or IsSecret(first) then
+    return nil
+  end
+  if type(surname) == "string" and surname ~= ""
+     and not IsSecret(surname) then
+    return first .. " " .. surname
+  end
+  return first
+end
+
 local function PartyBuffStateScan(rem)
   local names = rem.names or (rem.name and { rem.name })
   -- (1.6.47) Solo is a party of one: the walk always starts
@@ -2041,8 +2141,8 @@ local function PartyBuffStateScan(rem)
           -- name match never satisfies.
           local aura = FindAuraForRem(rem, auras)
           if aura then
-            local holder = UnitName(unit)
-            if type(holder) ~= "string" or IsSecret(holder) then
+            local holder = FullUnitName(unit)
+            if holder == nil then
               holder = unit -- stored, then concatenated in tooltips
             end
             local remaining = nil
@@ -3404,6 +3504,15 @@ end
 local ticker = CreateFrame("Frame")
 local tickAcc = 0
 
+-- (1.2.1) The deferred food re-scan rides this ticker (the
+-- addon uses no C_Timer): stage 1 fires ~3 seconds after
+-- login; stage 2 — only if the list is STILL empty with
+-- unclassified candidates — ~7 seconds after that (~10
+-- seconds after login), then it stops. Two attempts at
+-- most, never a loop.
+local foodRetryStage = 0
+local foodRetryAt = 0
+
 -- Units whose aura changes can affect any reminder: the player, the
 -- pet, and group members (Soulstone lives on them). Anything else —
 -- target, focus, nameplates, other units' pets — is not ours.
@@ -3504,9 +3613,32 @@ ev:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         -- combat: re-read the player's auras, then rebuild.
         if not InCombatLockdown() then RefreshPlayerAuras() end
         Rebuild()
+        -- (1.2.1) Deferred food re-scan (see
+        -- UnclassifiedFoodCandidate): the item details have
+        -- had time to land, so re-read the food slices and
+        -- rebuild — the Well Fed slot arms the food it could
+        -- not see at login.
+        if foodRetryStage > 0 and GetTime() >= foodRetryAt then
+          RefreshFood()
+          RefreshPetFood()
+          Rebuild()
+          if foodRetryStage == 1 and UnclassifiedFoodCandidate() then
+            foodRetryStage = 2
+            foodRetryAt = GetTime() + 7
+          else
+            foodRetryStage = 0
+          end
+        end
       end
     end)
     FullEvaluate()
+    -- (1.2.1) Arm the deferred food re-scan when the login
+    -- scan came up empty against unclassified food candidates
+    -- (the first-open cold read). A warm login arms nothing.
+    if UnclassifiedFoodCandidate() then
+      foodRetryStage = 1
+      foodRetryAt = GetTime() + 3
+    end
   elseif event == "PLAYER_REGEN_ENABLED" then
     -- Combat over: aura reads are reliable again — rescan the slices
     -- combat may have hidden, then rebuild (and flush deferred casts).

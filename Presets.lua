@@ -93,7 +93,7 @@ BRM.TITLE = "Ideal Reminder System"
 -- (Test build: Jason's T marker, so a build out for live
 -- testing can never be mistaken for the shipped build in
 -- game; the marker drops for the shipping build.)
-BRM.VERSION = "1.2.0"
+BRM.VERSION = "1.2.1"
 -- (1.6.47) The what's-new one-liner for THIS build: printed
 -- once in chat on the first login after an update (see
 -- BRM.CheckVersionNote in Core.lua) and mirrored at the
@@ -101,19 +101,10 @@ BRM.VERSION = "1.2.0"
 -- sentences, naming the changes and where they live —
 -- rewritten every build, never accumulated here (the
 -- About list carries the recent history).
-BRM.WHATSNEW = "New: the Warlock pet reminder can "
-  .. "re-summon your demon — after IRS has seen you "
-  .. "summon one, clicking the reminder casts that same "
-  .. "summon again when your pet is gone. "
-  .. "The Soulstone reminder now works solo, and only "
-  .. "the buff itself counts as coverage — a stone in "
-  .. "your bags is the click's tool, not coverage. "
-  .. "Also: right-clicking the Titan bar button now "
-  .. "opens its menu, the minimap button has a "
-  .. "right-click menu of its own, and the panel wears "
-  .. "the family basics — the house X, cream reading "
-  .. "text, and an About page naming the published "
-  .. "Ideal addons."
+BRM.WHATSNEW = "Fix: the Well Fed reminder now offers "
+  .. "the food in your bags on first open, and the "
+  .. "Soulstone reminder shows a group member's full "
+  .. "name, surname included."
 
 BRM.Presets = {
   -- ================= Universal (every class) =================

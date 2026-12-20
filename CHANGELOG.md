@@ -1,5 +1,18 @@
 # Ideal Reminder System — Changelog
 
+## 1.2.1
+Fix: on first open, the Well Fed reminder could say
+Missing without offering the food in your bags — the
+food scan ran before the game had loaded your items'
+details, so it now checks again a few seconds after
+login, and a food whose details load slowly is no
+longer mistaken for no food at all.
+Fix: the Soulstone reminder now shows a group
+member's full name, surname included.
+Also: the Titan bar button's right-click menu now
+carries the Sound and Pulse switches too, same as
+the minimap menu.
+
 ## 1.2.0
 New: the Warlock pet reminder can re-summon your
 demon — after IRS has seen you summon one, clicking

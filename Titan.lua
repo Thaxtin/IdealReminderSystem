@@ -83,6 +83,45 @@ local function TitanPrepareMenu()
       if BRM.ToggleOptions then BRM.ToggleOptions() end
     end)
   end
+  -- (1.2.1) The frequent ticks (SOP §17 mirror standard,
+  -- settled with Thaxtin 2026-12-20): both right-click
+  -- menus carry the panel's frequent tick toggles beside
+  -- the open entry — the minimap menu already carried
+  -- Sound / Pulse, this menu did not. The prepare runs
+  -- inside Titan's dropdown Initialize, so the entries
+  -- go in through the dropdown library's own CreateInfo
+  -- / AddButton (the minimap menu's construction), read
+  -- through _G under the same guard discipline as the
+  -- Titan helpers above; each tick writes exactly what
+  -- its Settings tick writes, control sync included.
+  local ddCreateInfo = _G.UIDropDownMenu_CreateInfo
+  local ddAddButton = _G.UIDropDownMenu_AddButton
+  if type(ddCreateInfo) == "function"
+     and type(ddAddButton) == "function" then
+    local info = ddCreateInfo()
+    info.text = "Sound"
+    info.checked = BRM.GlobalDB().sound
+    info.func = function()
+      local gdb = BRM.GlobalDB()
+      gdb.sound = not gdb.sound
+      local sc = BRM._settingsControls
+      if sc and sc.sound then sc.sound:SetChecked(gdb.sound) end
+    end
+    pcall(ddAddButton, info)
+    info = ddCreateInfo()
+    info.text = "Pulse"
+    info.checked = BRM.GlobalDB().pulseMissing
+    info.func = function()
+      local gdb = BRM.GlobalDB()
+      gdb.pulseMissing = not gdb.pulseMissing
+      local sc = BRM._settingsControls
+      if sc and sc.pulseCheck then
+        sc.pulseCheck:SetChecked(gdb.pulseMissing)
+      end
+      if BRM.RefreshDisplay then BRM.RefreshDisplay() end
+    end
+    pcall(ddAddButton, info)
+  end
   -- (1.2.0-T fix, Thaxtin's live catch 2026-12-19: "not the
   -- default tp panel right click") With a prepare function
   -- present, Titan calls ONLY the prepare — the standard

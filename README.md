@@ -1,6 +1,6 @@
 # Ideal Reminder System
 
-**Status:** 1.2.0 — current build, for WoW Forever 1.60.1 (live on CurseForge and Wago).
+**Status:** 1.2.1 — current build, for WoW Forever 1.60.1 (live on CurseForge and Wago).
 
 **Holding pen** — known items waiting on a live in-game check
 (nothing here is guessed at or shipped on a guess):
