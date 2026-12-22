@@ -93,18 +93,19 @@ BRM.TITLE = "Ideal Reminder System"
 -- (Test build: Jason's T marker, so a build out for live
 -- testing can never be mistaken for the shipped build in
 -- game; the marker drops for the shipping build.)
-BRM.VERSION = "1.2.1"
--- (1.6.47) The what's-new one-liner for THIS build: printed
--- once in chat on the first login after an update (see
--- BRM.CheckVersionNote in Core.lua) and mirrored at the
--- top of the About tab's What's New list. Plain
--- sentences, naming the changes and where they live —
--- rewritten every build, never accumulated here (the
--- About list carries the recent history).
-BRM.WHATSNEW = "Fix: the Well Fed reminder now offers "
-  .. "the food in your bags on first open, and the "
-  .. "Soulstone reminder shows a group member's full "
-  .. "name, surname included."
+BRM.VERSION = "1.2.2"
+-- (1.6.47) The what's-new one-liner for THIS build,
+-- mirrored at the top of the What's New list. (It was
+-- once printed in chat on the first login after an
+-- update; that line is deleted — Jason's ruling,
+-- 2026-12-21.) Plain sentences, naming the changes and
+-- where they live — rewritten every build, never
+-- accumulated here (the What's New list carries the
+-- recent history).
+BRM.WHATSNEW = "Also: the About page is tidied up, "
+  .. "IRS no longer prints chat lines on login or "
+  .. "update, and the minimap and Titan button "
+  .. "tooltips now match and show what is active."
 
 BRM.Presets = {
   -- ================= Universal (every class) =================

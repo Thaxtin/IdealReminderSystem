@@ -80,11 +80,22 @@ local function MakeButton()
     -- (1.6.47) Mirror rule (2026-12-14): the minimap button's
     -- tooltip opens with the same first line as the Titan
     -- button's — short name + the version read from the .toc.
+    -- (1.2.2, SOP §19) One skeleton, real information: the
+    -- shared information block (same lines as the Titan
+    -- tooltip, one builder in Core) between the header and
+    -- the click lines, in the standard words. The drag
+    -- line is minimap-only.
     GameTooltip:SetText("IRS " .. (BRM.TocVersion
       and BRM.TocVersion() or BRM.VERSION or ""))
-    GameTooltip:AddLine("Left click: open the panel", 1, 1, 1)
-    GameTooltip:AddLine("Left click and hold to drag", 1, 1, 1)
-    GameTooltip:AddLine("Right click: menu", 1, 1, 1)
+    if BRM.ButtonTooltipInfoLines then
+      for _, line in ipairs(BRM.ButtonTooltipInfoLines()) do
+        GameTooltip:AddLine(line, 1, 1, 1)
+      end
+    end
+    GameTooltip:AddLine(" ", 1, 1, 1)
+    GameTooltip:AddLine("Left click: toggle panel", 1, 1, 1)
+    GameTooltip:AddLine("Left click and hold: drag", 1, 1, 1)
+    GameTooltip:AddLine("Right click: Options", 1, 1, 1)
     GameTooltip:Show()
   end)
   button:SetScript("OnLeave", function() GameTooltip:Hide() end)
