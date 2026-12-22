@@ -2,7 +2,7 @@
 
 **Status:** 1.2.2 — current version, for WoW Forever 1.60.1. Live on [CurseForge](https://www.curseforge.com/wow/addons/ideal-reminder-system) · [Wago](https://addons.wago.io/addons/ideal-reminder-system) · [WoWInterface](https://www.wowinterface.com/downloads/info27402-IdealReminderSystem.html).
 
-**The addon that audits your reminders.**
+**The audit you actually want.**
 
 Lightweight and designed specifically for WoW Forever — not a port — IRS works out of the box on sensible defaults: install it, log in, and your class's reminders are already on. And if you like to dabble, everything is adjustable — warning times, counts, modes, sound, pulse.
 
@@ -45,7 +45,7 @@ More from the same author: [IdealThaxtin on CurseForge](https://www.curseforge.c
 
 - **Ideal Dungeon Level Explorer (IDLE)** — dungeon timing at a glance: the level you can pick up ALL of a dungeon's quests, and the level you can realistically complete them all. Opens from its minimap button (the Dungeon Finder eye).
 - **Ideal Monster Observation Bank (IMOB)** — Quietly learns the truth about WoW Forever mobs — what they cast, what they drop, and whether they run — from real fights, and banks it for your tooltips.
-- **Ideal Gold Overview, Live Display (IGOLD)** — Your gold, day by day: today's net, yesterday, this week and this month, every character's balance and the all-characters total.
+- **Ideal Gold Overview, Live Display (IGOLD)** — Goblin-grade accounting. Today's net, yesterday, this week and this month, every character's balance and the all-characters total.
 - **Ideal One-Click Purveyor, Evaluator & Net (IOPEN)** — Shows whether the profession items in your bags are worth more disenchanted or sold — labelled prices on every bag tooltip, and one click to process them.
 
 ## Bug Report Template
