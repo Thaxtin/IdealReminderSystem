@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: Ideal Reminder System
-## Notes: Lightweight buff, weapon-enchant and item reminders for WoW Forever. Auto class presets, party Soulstone tracking, and click-to-add custom reminders — no IDs to type. /irs for options.
+## Notes: The addon that audits your reminders.
 ## Author: Thaxtin
-## Version: 1.2.1
+## Version: 1.2.2
 ## X-Curse-Project-ID: 1855952
 ## X-Wago-ID: E6gzWqN1
 ## X-WoWI-ID: 27402

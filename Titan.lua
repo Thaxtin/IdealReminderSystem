@@ -32,29 +32,22 @@ local function TitanButtonText()
   return "IRS: ", "all quiet"
 end
 
+-- (1.2.2, SOP §19) One skeleton, real information: the
+-- shared information block (same lines as the minimap
+-- tooltip, one builder in Core — label-and-value, no
+-- sentences) between the header and the click lines, in
+-- the standard words. No drag line: whether a Titan
+-- button drags depends on the player's Titan lock
+-- setting, and a tooltip must not promise it.
 local function TitanTooltipText()
-  local alerts = ActiveAlerts()
   local lines = {}
-  if #alerts > 0 then
-    lines[#lines + 1] = "Needs attention:"
-    local shown = math.min(#alerts, 10)
-    for i = 1, shown do
-      local a = alerts[i]
-      local name = (a.rem and (a.rem.label or a.rem.name))
-        or "Reminder"
-      if a.holder then name = name .. " — " .. a.holder end
-      lines[#lines + 1] = "  " .. name
+  if BRM.ButtonTooltipInfoLines then
+    for _, line in ipairs(BRM.ButtonTooltipInfoLines()) do
+      lines[#lines + 1] = line
     end
-    if #alerts > shown then
-      lines[#lines + 1] = string.format("  …and %d more",
-        #alerts - shown)
-    end
-  else
-    lines[#lines + 1] =
-      "Everything is covered — no reminders active."
   end
   lines[#lines + 1] = " "
-  lines[#lines + 1] = "Left click: Open the panel"
+  lines[#lines + 1] = "Left click: toggle panel"
   lines[#lines + 1] = "Right click: Options"
   return table.concat(lines, "\n")
 end

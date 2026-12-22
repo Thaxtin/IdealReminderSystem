@@ -1256,14 +1256,26 @@ local function AddCustomBuff(name, spellId, icon)
   -- icon drops to nil (the custom then tracks by name) instead
   -- of being keyed or written into the CharDB customs.
   if IsSecretAny(name) then
+    -- (1.6.47-T) A secret name refused: bank the anomaly
+    -- (judged before the type check — a secret value can
+    -- present with any type).
+    if BRM.TestLogNote then
+      BRM.TestLogNote("secret", "AddCustomBuff.name")
+    end
     return
   end
   if type(name) ~= "string" then return end
   if spellId ~= nil and (type(spellId) ~= "number"
      or IsSecretAny(spellId)) then
+    if IsSecretAny(spellId) and BRM.TestLogNote then
+      BRM.TestLogNote("secret", "AddCustomBuff.spellId")
+    end
     spellId = nil
   end
   if icon ~= nil and IsSecretAny(icon) then
+    if BRM.TestLogNote then
+      BRM.TestLogNote("secret", "AddCustomBuff.icon")
+    end
     icon = nil
   end
   local cdb = BRM.CharDB()
@@ -1315,6 +1327,10 @@ local function CurrentPlayerAuras()
       local okA, a = pcall(C_UnitAuras.GetAuraDataByIndex,
         "player", i, "HELPFUL")
       if not okA then
+        -- (1.6.47-T) A throwing aura read is an anomaly.
+        if BRM.TestLogNote then
+          BRM.TestLogNote("error", "CurrentPlayerAuras.read")
+        end
         break
       end
       if not a then break end
@@ -1333,6 +1349,12 @@ local function CurrentPlayerAuras()
       pcall(function()
         local name = a.name
         if IsSecret(name) then
+          -- (1.6.47-T) A secret-named aura skipped: bank it
+          -- (judged before the type check — a secret value
+          -- can present with any type).
+          if BRM.TestLogNote then
+            BRM.TestLogNote("secret", "CurrentPlayerAuras.name")
+          end
           return
         end
         if type(name) ~= "string" then return end
@@ -1351,6 +1373,14 @@ local function CurrentPlayerAuras()
         local src = a.sourceUnit
         entry.sourceUnit = (type(src) == "string"
           and not IsSecret(src)) and src or nil
+        -- (1.6.47-T) One note per aura whose fields arrived
+        -- secret (the values themselves are never stored).
+        if IsSecret(sid) or IsSecret(ic) or IsSecret(dur)
+           or IsSecret(exp) or IsSecret(src) then
+          if BRM.TestLogNote then
+            BRM.TestLogNote("secret", "CurrentPlayerAuras.fields")
+          end
+        end
       end)
       if entry then out[#out + 1] = entry end
     end
@@ -1903,6 +1933,11 @@ local function OnAuraButtonClick(btn, button)
       if idx and C_UnitAuras.GetAuraDataByIndex then
         local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex,
           "player", idx, "HELPFUL")
+        if not ok and BRM.TestLogNote then
+          -- (1.2.2-T) A throwing aura read is an anomaly,
+          -- same as CurrentPlayerAuras.read.
+          BRM.TestLogNote("error", "QuickAdd.auraRead")
+        end
         if ok and a and a.name and canaccessvalue(a.name) then
           aura = a
         end
@@ -1923,6 +1958,9 @@ local function OnAuraButtonClick(btn, button)
       if idx >= 1 then
         local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex,
           "player", idx, "HELPFUL")
+        if not ok and BRM.TestLogNote then
+          BRM.TestLogNote("error", "QuickAdd.auraRead")
+        end
         if ok and a and a.name and canaccessvalue(a.name) then
           aura = a break
         end
@@ -2789,7 +2827,7 @@ local function BuildPanel()
   local subtitle = panel:CreateFontString(nil, "OVERLAY",
     "GameFontNormalSmall")
   subtitle:SetPoint("TOP", title, "BOTTOM", 0, -2)
-  subtitle:SetText("Buffs, enchants & items, never missed")
+  subtitle:SetText("Buff, weapon-enchant and item reminders")
   subtitle:SetTextColor(1, 0.87, 0.60)
   BRM._panelSubtitle = subtitle
 
@@ -3160,21 +3198,32 @@ local function BuildPanel()
   Creamify(BRM._settingsControls.scaleText)
   -- (1.6.22) The two note blocks that used to sit at the
   -- bottom of this tab moved to About — the section headers
-  -- needed their room, and notes are reading matter, not
-  -- settings. Their text is unchanged.
+  -- needed their room. (1.2.2) Under the settled About
+  -- shape (SOP §9) usage/notes blocks come off the About
+  -- page entirely; operating detail lives in the store
+  -- description's How it works.
 
-  -- About tab (1.6.9): static text only, built like the Settings
-  -- page's text — no saved variables, no controls. The heading
-  -- reads the version from BRM.VERSION at build time, so the
-  -- page can never drift from the build it ships in.
-  -- (1.2.0) The About page SCROLLS (the 2026-12-19 scroll
-  -- ruling): the full master content rides a scroll child
-  -- at the panel's existing size — canonical lines whole,
-  -- the family section flowing inside the scroll (entries
-  -- stack by measured height, never fixed positions), and
-  -- the page resets to its top on show (ShowTab). Text
-  -- tiers (§10): the heading and the family names wear
-  -- landmark gold; everything read wears body cream.
+  -- About tab (1.6.9; shape settled 2026-12-21, SOP §9):
+  -- NOTHING on this page describes the addon itself —
+  -- they downloaded it, they know what it does. Top to
+  -- bottom: heading (full name + version read from the
+  -- .toc); "Thaxtin, author of the Ideal addons"; the
+  -- open line; the merged pointer with this addon's
+  -- CurseForge address as copyable text (click
+  -- highlights for copy — the client cannot open
+  -- browser links); the licence line; "Other Ideal
+  -- addons:" with the author page address copyable
+  -- under it, then the family list (published only,
+  -- never itself, canonical SOP §9 lines in master
+  -- order); the What's New pointer at the foot. No
+  -- own-paragraph, no usage/notes block — operating
+  -- detail lives in the description's How it works.
+  -- Colours (§§9/10): heading and family title gold,
+  -- family names gold, copyable addresses pale gold
+  -- (the fact-line colour), everything else cream.
+  -- The page SCROLLS (2026-12-19 scroll ruling) and
+  -- resets to its top on show (ShowTab); blocks flow
+  -- by measured height with real gaps, never packed.
   local aboutScroll = MakePageScroll(content.about)
   local aboutChild = aboutScroll.child
   BRM._aboutScroll = aboutScroll
@@ -3184,62 +3233,82 @@ local function BuildPanel()
     if type(h) ~= "number" or h <= 0 then h = fallback end
     return h
   end
-  local aboutHeading = Landmarkify(MakeLabel(aboutChild,
-    BRM.TITLE .. " " .. BRM.VERSION, 16, -10, "GameFontNormalLarge"))
-  Creamify(MakeLabel(aboutChild, "Author: Thaxtin", 16, -44))
-  -- (1.6.26) Jason, on the About page in game: "can we make
-  -- the About font a bit bigger — it's a bit small and we
-  -- have plenty of room." Every body label steps up from
-  -- GameFontNormalSmall to GameFontNormal (the size the
-  -- Author line already used), and the two notes blocks
-  -- shift down a few px to pay for the taller lines; the
-  -- page still ends well above the content frame's bottom.
+  -- A copyable address: a house-styled edit field whose
+  -- click highlights the whole address for Ctrl+C. Any
+  -- edit is undone on focus loss — the address is a
+  -- fact, not an input.
+  local function MakeCopyField(parent, text, x, y)
+    local e = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
+    e:SetSize(INNER_W, 20)
+    e:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    e:SetAutoFocus(false)
+    StyleEditBox(e)
+    e:SetTextColor(1, 0.87, 0.60)
+    e:SetText(text)
+    e:SetCursorPosition(0)
+    e:SetScript("OnEditFocusGained", function(self)
+      self:HighlightText()
+    end)
+    e:SetScript("OnEscapePressed", function(self)
+      self:ClearFocus()
+    end)
+    e:SetScript("OnEnterPressed", function(self)
+      self:ClearFocus()
+    end)
+    e:SetScript("OnEditFocusLost", function(self)
+      self:SetText(text)
+      self:SetCursorPosition(0)
+    end)
+    wideLabels[#wideLabels + 1] = e
+    return e
+  end
   local aboutBody = {}
-  local abDesc = Creamify(MakeWrappedLabel(aboutChild,
-    "Lightweight buff, weapon-enchant and item reminders for WoW " ..
-    "Forever. Auto class presets, party Soulstone tracking, and " ..
-    "click-to-add custom reminders — no IDs to type.",
+  local aboutHeading = Landmarkify(MakeLabel(aboutChild,
+    BRM.TITLE .. " " .. HeaderVersion(), 16, -10,
+    "GameFontNormalLarge"))
+  local abAuthor = Creamify(MakeLabel(aboutChild,
+    "Thaxtin, author of the Ideal addons", 16, -44))
+  aboutBody[#aboutBody + 1] = abAuthor
+  local abOpen = Creamify(MakeWrappedLabel(aboutChild,
+    "Open with /irs, the minimap pocketwatch button, "
+      .. "or the Titan Panel readout.",
     16, -70, INNER_W, "GameFontNormal"))
-  wideLabels[#wideLabels + 1] = abDesc
-  aboutBody[#aboutBody + 1] = abDesc
-  -- The blocks below FLOW: each offset derives from the
-  -- previous block's measured height plus a visible gap
-  -- (the master's build note — entries stack and push the
-  -- notes and pointer down, never fixed positions).
-  local flowY = -70 - flowH(abDesc, 54) - 14
+  wideLabels[#wideLabels + 1] = abOpen
+  aboutBody[#aboutBody + 1] = abOpen
+  local flowY = -70 - flowH(abOpen, 18) - 14
+  local abPointerCF = Creamify(MakeWrappedLabel(aboutChild,
+    "For full instructions, questions, or to report a "
+      .. "problem, see this addon's page on CurseForge:",
+    16, flowY, INNER_W, "GameFontNormal"))
+  wideLabels[#wideLabels + 1] = abPointerCF
+  aboutBody[#aboutBody + 1] = abPointerCF
+  flowY = flowY - flowH(abPointerCF, 36) - 6
+  local abAddrCF = MakeCopyField(aboutChild,
+    "https://www.curseforge.com/wow/addons/ideal-reminder-system",
+    16, flowY)
+  flowY = flowY - 20 - 14
   local abLicense = Creamify(MakeLabel(aboutChild,
     "MIT License — Copyright (c) 2026 Thaxtin",
     16, flowY, "GameFontNormal"))
   aboutBody[#aboutBody + 1] = abLicense
-  -- (1.6.41) The shared help line (About master; Jason
-  -- approved it 2026-12-05, wording corrected the same
-  -- day): verbatim on every Ideal addon, after the
-  -- license, before the family section.
-  flowY = flowY - 26
-  local abHelp = Creamify(MakeWrappedLabel(aboutChild,
-    "Questions or bugs: leave a comment on this addon's "
-      .. "CurseForge page.",
-    16, flowY, INNER_W, "GameFontNormal"))
-  wideLabels[#wideLabels + 1] = abHelp
-  aboutBody[#aboutBody + 1] = abHelp
-  flowY = flowY - flowH(abHelp, 18) - 18
+  flowY = flowY - 26 - 12
   Landmarkify(MakeLabel(aboutChild, "Other Ideal addons:", 16, flowY,
     "GameFontNormal"))
   flowY = flowY - 24
-  -- The family section (About master, canonical lines
-  -- verbatim): PUBLISHED addons only, never IRS itself.
-  -- Each entry's name wears landmark gold inline; the
-  -- description stays body cream.
+  local abAddrAuthor = MakeCopyField(aboutChild,
+    "https://www.curseforge.com/members/IdealThaxtin",
+    16, flowY)
+  flowY = flowY - 20 - 14
+  -- The family section (SOP §9 canonical lines verbatim,
+  -- master order): PUBLISHED addons only, never IRS
+  -- itself. Each entry's name wears landmark gold
+  -- inline; the description stays body cream.
   local FAMILY = {
     { "Ideal Dungeon Level Explorer (IDLE)",
       "dungeon timing at a glance: the level you can pick up " ..
       "ALL of a dungeon's quests, and the level you can " ..
       "realistically complete them all. Opens from its minimap " ..
       "button (the Dungeon Finder eye)." },
-    { "Ideal One-Click Purveyor, Evaluator & Net (IOPEN)",
-      "Shows whether the profession items in your bags are " ..
-      "worth more disenchanted or sold — labelled prices on " ..
-      "every bag tooltip, and one click to process them." },
     { "Ideal Monster Observation Bank (IMOB)",
       "Quietly learns the truth about WoW Forever mobs — " ..
       "what they cast, what they drop, and whether they " ..
@@ -3249,6 +3318,10 @@ local function BuildPanel()
       "Your gold, day by day: today's net, yesterday, this " ..
       "week and this month, every character's balance and " ..
       "the all-characters total." },
+    { "Ideal One-Click Purveyor, Evaluator & Net (IOPEN)",
+      "Shows whether the profession items in your bags are " ..
+      "worth more disenchanted or sold — labelled prices on " ..
+      "every bag tooltip, and one click to process them." },
   }
   for _, fam in ipairs(FAMILY) do
     local e = Creamify(MakeWrappedLabel(aboutChild,
@@ -3258,28 +3331,8 @@ local function BuildPanel()
     aboutBody[#aboutBody + 1] = e
     flowY = flowY - flowH(e, 54) - 16
   end
-  -- (1.6.22) The notes from the Settings tab's old bottom,
-  -- moved here to make room for its section headers.
-  local abNote1 = Creamify(MakeWrappedLabel(aboutChild,
-    "Moving the bar: right-click and drag the reminder bar to move " ..
-    "it; the position saves when you let go. Casting is left-click " ..
-    "only — a right-click never casts.", 16, flowY, INNER_W,
-    "GameFontNormal"))
-  wideLabels[#wideLabels + 1] = abNote1
-  aboutBody[#aboutBody + 1] = abNote1
-  flowY = flowY - flowH(abNote1, 54) - 16
-  local abNote2 = Creamify(MakeWrappedLabel(aboutChild,
-    "Notes: click an icon to recast where possible. Icons that first " ..
-    "appear during combat become clickable only after combat ends — " ..
-    "that is a client restriction, not a bug. During combat the game " ..
-    "hides buff details, so reminders never falsely report 'missing' " ..
-    "mid-fight.", 16, flowY, INNER_W, "GameFontNormal"))
-  wideLabels[#wideLabels + 1] = abNote2
-  aboutBody[#aboutBody + 1] = abNote2
-  flowY = flowY - flowH(abNote2, 72) - 16
-  -- (1.6.37) The What's New list lived at the bottom of
-  -- this page; (1.6.40) it moved to its own tab (below).
-  -- What stays here is the pointer, as on IDLE's About.
+  -- (1.6.40) What's New moved to its own tab (below);
+  -- what stays here is the pointer at the foot.
   local abPointer = Creamify(MakeLabel(aboutChild,
     "What changed in each build: see the What's New tab.",
     16, flowY, "GameFontNormal"))
@@ -3287,6 +3340,7 @@ local function BuildPanel()
   aboutChild:SetSize(INNER_W + 32, -flowY + flowH(abPointer, 18) + 24)
   aboutScroll.Sync()
   BRM._aboutBodyLabels = aboutBody
+  BRM._aboutCopyFields = { abAddrCF, abAddrAuthor }
   BRM._aboutPage = content.about
   BRM._aboutHeading = aboutHeading
 
@@ -3294,8 +3348,10 @@ local function BuildPanel()
   -- builds, newest first, as DATA. Rendered IDLE-style:
   -- gold version, entry text, a blank line between
   -- entries. The current build's entry matches
-  -- BRM.WHATSNEW (the chat line) and its CHANGELOG
-  -- section — same words, so the three never drift.
+  -- BRM.WHATSNEW and its CHANGELOG section — same
+  -- words, so the three never drift. (1.2.2: the
+  -- what's-new chat line is deleted — Jason's ruling,
+  -- 2026-12-21 — so this page is where the news lives.)
   -- (1.2.0) The page starts at publish (SOP §11): only
   -- PUBLISHED releases appear, in the re-based line
   -- (launch 1.0.0, then 1.1.0, 1.1.1 — the desk's
@@ -3310,6 +3366,15 @@ local function BuildPanel()
   -- page scrolls and resets to its top on show, like
   -- About.
   local WHATS_NEW = {
+    { "1.2.2", "Also: the About page is tidied up — "
+      .. "where to open the panel, where to ask "
+      .. "questions or report a problem, and the other "
+      .. "Ideal addons, with addresses you can copy. "
+      .. "IRS no longer prints chat lines on login or "
+      .. "update — your chat stays yours. And the "
+      .. "minimap and Titan "
+      .. "button tooltips now match each other and show "
+      .. "which reminders are active." },
     { "1.2.1", "Fix: on first open, the Well Fed "
       .. "reminder could say Missing without offering "
       .. "the food in your bags — the food scan ran "
@@ -3355,9 +3420,6 @@ local function BuildPanel()
       .. "note's × closes it without linking. The Link "
       .. "item button on the Reminders tab still links "
       .. "one later." },
-    { "1.0.0", "New: you can hide the minimap button "
-      .. "— untick 'Show the minimap button' in "
-      .. "Settings; /irs still opens the panel." },
   }
   local wnScroll = MakePageScroll(content.whatsnew)
   BRM._whatsNewScroll = wnScroll

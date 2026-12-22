@@ -1,5 +1,15 @@
 # Ideal Reminder System — Changelog
 
+## 1.2.2
+Also: the About page is tidied up — where to open
+the panel, where to ask questions or report a
+problem, and the other Ideal addons, with addresses
+you can copy.
+IRS no longer prints chat lines on login or
+update — your chat stays yours.
+And the minimap and Titan button tooltips now match
+each other and show which reminders are active.
+
 ## 1.2.1
 Fix: on first open, the Well Fed reminder could say
 Missing without offering the food in your bags — the

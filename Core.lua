@@ -110,19 +110,41 @@ local function SanitizeGlobalDB(db)
   -- sessions, restored on open; nil = the default 580x560.
   if type(db.panelW) ~= "number" then db.panelW = nil end
   if type(db.panelH) ~= "number" then db.panelH = nil end
-  -- (1.6.37) The last version whose what's-new note was
-  -- shown, account-wide (one note per update, not one per
-  -- alt); nil = fresh install, which adopts silently.
+  -- (1.6.37) The last version seen at login, account-wide;
+  -- nil = fresh install, which adopts silently. (1.2.2)
+  -- The what's-new chat line it once gated is deleted
+  -- (Jason's ruling, 2026-12-21 — no general chat
+  -- chatter, no ticks); the mark still advances silently
+  -- so a later discussion starts from sane state.
   if type(db.seenVersion) ~= "string" then db.seenVersion = nil end
   if type(db.point) ~= "string" then db.point = nil end
   if type(db.relPoint) ~= "string" then db.relPoint = nil end
   if type(db.x) ~= "number" then db.x = nil end
   if type(db.y) ~= "number" then db.y = nil end
-  -- (1.2.1) Purge: the test builds' anomaly log lived in
-  -- this store (db.testLog); the logging machinery is gone
-  -- from the shipping build, and any log a test build banked
-  -- here is dropped, so the shipping file carries none.
-  db.testLog = nil
+  -- (1.6.47-T) The test-build anomaly log (see TestLogNote
+  -- in the helpers): account-wide, capped at 200 entries,
+  -- plain fields only (a number stamp, two short strings).
+  -- A damaged entry is dropped here and the cap re-applied;
+  -- in a clean (non -T) build the whole store is dropped,
+  -- so a shipping build's file carries no log at all.
+  if type(db.testLog) ~= "table" then
+    db.testLog = nil
+  elseif type(BRM.VERSION) ~= "string"
+     or BRM.VERSION:sub(-2) ~= "-T" then
+    db.testLog = nil
+  else
+    local clean = {}
+    for i = 1, #db.testLog do
+      local e = db.testLog[i]
+      if type(e) == "table" and type(e.t) == "number"
+         and type(e.kind) == "string"
+         and type(e.site) == "string" then
+        clean[#clean + 1] = { t = e.t, kind = e.kind, site = e.site }
+      end
+    end
+    while #clean > 200 do table.remove(clean, 1) end
+    db.testLog = clean
+  end
   return db
 end
 
@@ -162,23 +184,20 @@ function BRM.Print(msg)
   print("|cff66ccff" .. BRM.TITLE .. ":|r " .. tostring(msg))
 end
 
--- (1.6.37) The what's-new note: ONE chat line on the first
--- login after an update, account-wide via GlobalDB, so a
--- stable of alts hears it once rather than once per alt.
--- A fresh install adopts the current version silently —
--- nothing is "new" to a first-timer (John Proof). Jason
--- picked this shape over a first-launch popup
--- (2026-11-29): chat is already IRS's voice, the line
--- scrolls away on its own instead of demanding a click,
--- and it doubles as proof the install actually took —
--- the version named in chat is the version that loaded.
+-- (1.6.37) The version mark: seenVersion records the last
+-- version seen at login, account-wide via GlobalDB. It
+-- once gated a what's-new chat line on the first login
+-- after an update; (1.2.2) that line is DELETED, with the
+-- every-login line, by Jason's ruling of 2026-12-21 —
+-- all general chat chatter out, no option ticks (ticks
+-- discussable later). The mark itself stays and advances
+-- silently: a fresh install adopts the current version,
+-- an update moves the mark, nothing prints either way.
 function BRM.CheckVersionNote()
   local gdb = GlobalDB()
   if gdb.seenVersion == nil then
     gdb.seenVersion = BRM.VERSION
   elseif gdb.seenVersion ~= BRM.VERSION then
-    BRM.Print("updated to " .. BRM.VERSION .. " — "
-      .. (BRM.WHATSNEW or "see the About tab for what's new."))
     gdb.seenVersion = BRM.VERSION
   end
 end
@@ -196,15 +215,65 @@ local IsSecretValue = issecretvalue
   and function(v) return issecretvalue(v) == true end
   or function() return false end
 
+-- (1.6.47-T) Test-build anomaly log (family rule, 2026-12-14:
+-- test builds log by default — lean, capped, and never in a
+-- shipping build). The sweep's guard helpers call TestLogNote
+-- when a value arrives secret/unreadable or a guarded read
+-- fails: ONLY anomalies are banked, never ordinary events.
+-- Gate: notes write ONLY while the build's version carries
+-- the -T marker; in a clean build this returns before the
+-- store is touched, SanitizeGlobalDB drops any stored log,
+-- and the ship rebuild removes this block entirely — the
+-- release build is inert by construction, not just quiet.
+-- Store: GlobalDB.testLog, a ring capped at 200 entries
+-- (oldest fall off), each entry plain data only — a time()
+-- stamp, a short kind tag, a short site string. A secret
+-- value itself is NEVER stored; kind/site are our own short
+-- literals, judged plain before they are written. Lean: a
+-- per-site session cap keeps one hot site from filling the
+-- ring (25 notes per site per session). No UI, no settings,
+-- no chat output — the log is silent.
+local TEST_LOG_CAP = 200
+local TEST_LOG_SITE_CAP = 25
+local testLogSiteCounts = {}
+local function TestLogActive()
+  return type(BRM.VERSION) == "string"
+    and BRM.VERSION:sub(-2) == "-T"
+end
+local function TestLogNote(kind, site)
+  if not TestLogActive() then return end
+  if type(kind) ~= "string" or IsSecretValue(kind) then return end
+  if type(site) ~= "string" or IsSecretValue(site) then return end
+  local seen = (testLogSiteCounts[site] or 0) + 1
+  testLogSiteCounts[site] = seen
+  if seen > TEST_LOG_SITE_CAP then return end
+  local stamp = 0
+  if type(time) == "function" then
+    local okT, t = pcall(time)
+    if okT and type(t) == "number" and not IsSecretValue(t) then
+      stamp = t
+    end
+  end
+  local gdb = GlobalDB()
+  if type(gdb.testLog) ~= "table" then gdb.testLog = {} end
+  local log = gdb.testLog
+  log[#log + 1] = { t = stamp, kind = kind, site = site }
+  while #log > TEST_LOG_CAP do table.remove(log, 1) end
+end
+BRM.TestLogNote = TestLogNote
+BRM.TestLogActive = TestLogActive
+
 local function SpellInfo(nameOrId)
   if not (C_Spell and C_Spell.GetSpellInfo) then return nil end
   local ok, info = pcall(C_Spell.GetSpellInfo, nameOrId)
   if not ok then
+    TestLogNote("error", "SpellInfo")
     return nil
   end
   if type(info) ~= "table" then return nil end
   local name = info.name
   if IsSecretValue(name) then
+    TestLogNote("secret", "SpellInfo.name")
     return nil
   end
   if type(name) ~= "string" then return nil end
@@ -351,6 +420,9 @@ local IsSecret = issecretvalue and function(v) return issecretvalue(v) == true e
 local function SafeNum(v, fallback)
   if type(v) == "number" then
     if not IsSecret(v) then return v end
+    -- (1.6.47-T) A present-but-secret number is an anomaly;
+    -- an absent one is ordinary and banks nothing.
+    TestLogNote("secret", "SafeNum")
   end
   return fallback
 end
@@ -359,10 +431,12 @@ local function SafeItemName(id)
   if not (C_Item and C_Item.GetItemNameByID) then return nil end
   local ok, n = pcall(C_Item.GetItemNameByID, id)
   if not ok then
+    TestLogNote("error", "SafeItemName")
     return nil
   end
   if type(n) == "string" then
     if IsSecret(n) then
+      TestLogNote("secret", "SafeItemName")
       return nil
     end
     return n
@@ -377,6 +451,7 @@ local function ContainerSlots(bag)
     return 0
   end
   local ok, n = pcall(C_Container.GetContainerNumSlots, bag)
+  if not ok then TestLogNote("error", "ContainerSlots") end
   return SafeNum(ok and n or nil, 0)
 end
 local function ContainerInfo(bag, slot)
@@ -385,11 +460,15 @@ local function ContainerInfo(bag, slot)
   end
   local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
   if not ok then
+    TestLogNote("error", "ContainerInfo")
     return nil
   end
   if type(info) ~= "table" then return nil end
   local out = {}
   out.itemID = SafeNum(info.itemID, nil)
+  if type(info.itemName) == "string" and IsSecret(info.itemName) then
+    TestLogNote("secret", "ContainerInfo.itemName")
+  end
   if type(info.itemName) == "string" and not IsSecret(info.itemName) then
     out.itemName = info.itemName
   end
@@ -412,6 +491,37 @@ function BRM.TocVersion()
     end
   end
   return BRM.VERSION
+end
+
+-- (1.2.2) The button tooltips' information block (SOP
+-- §19): the SAME lines on the minimap button and the
+-- Titan button — one builder, so the mirror cannot
+-- drift. Label-and-value, no sentences: how many
+-- reminders are active right now, and which ones (the
+-- holder named where there is one), capped at ten with
+-- the overflow counted. The click lines are each
+-- button's own and live with the buttons.
+function BRM.ButtonTooltipInfoLines()
+  local alerts = (BRM.Engine and BRM.Engine.alerts) or {}
+  local lines = {}
+  if #alerts == 0 then
+    lines[#lines + 1] = "Active reminders: none"
+    return lines
+  end
+  lines[#lines + 1] = "Active reminders: " .. #alerts
+  local shown = math.min(#alerts, 10)
+  for i = 1, shown do
+    local a = alerts[i]
+    local name = (a.rem and (a.rem.label or a.rem.name))
+      or "Reminder"
+    if a.holder then name = name .. " — " .. a.holder end
+    lines[#lines + 1] = "  " .. name
+  end
+  if #alerts > shown then
+    lines[#lines + 1] = string.format("  …and %d more",
+      #alerts - shown)
+  end
+  return lines
 end
 
 -- (1.6.38) Per-aura tolerance. The pre-1.6.38 reader treated
@@ -446,6 +556,11 @@ local function ScanUnitInner(unit)
     local a = C_UnitAuras.GetAuraDataByIndex(unit, i, "HELPFUL")
     if not a then break end
     local okN, name = pcall(function() return a.name end)
+    if not okN then
+      TestLogNote("error", "ScanUnit.auraName")
+    elseif name and IsSecret(name) then
+      TestLogNote("secret", "ScanUnit.auraName")
+    end
     if not okN or not name or IsSecret(name) then
       nameFailed = true
     else
@@ -468,6 +583,12 @@ local function ScanUnitInner(unit)
         entry.expirationTime = (exp and not IsSecret(exp)) and exp or 0
         local apps = a.applications
         entry.stacks = (apps and not IsSecret(apps)) and apps or 0
+        -- (1.6.47-T) One note per aura whose fields arrived
+        -- secret (the values themselves are never stored).
+        if IsSecret(sid) or IsSecret(ic) or IsSecret(src)
+           or IsSecret(dur) or IsSecret(exp) or IsSecret(apps) then
+          TestLogNote("secret", "ScanUnit.auraFields")
+        end
       end)
       out[#out + 1] = entry
     end
@@ -484,6 +605,7 @@ local function ScanUnit(unit)
   -- treat the whole read as unreadable rather than throwing every tick.
   local ok, res = pcall(ScanUnitInner, unit)
   if ok then return res end
+  TestLogNote("error", "ScanUnit")
   return nil
 end
 
@@ -3452,9 +3574,13 @@ end
 local function PlainValue(v, want)
   if type(v) ~= want then return false end
   if IsSecret(v) then
+    -- (1.6.47-T) A right-typed but secret summon value is
+    -- exactly the anomaly the test log exists for.
+    TestLogNote("secret", "PlainValue")
     return false
   end
   if canaccessvalue and not canaccessvalue(v) then
+    TestLogNote("secret", "PlainValue.access")
     return false
   end
   return true
@@ -3598,12 +3724,9 @@ end
 ev:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
   if event == "PLAYER_LOGIN" then
     CharDB(); GlobalDB(); MakeDisplay()
-    local _, class = UnitClass("player")
-    if IsSecret(class) then class = nil end -- concatenated below
-    BRM.Print("loaded for " .. (class or "?") ..
-      " — presets auto-applied. /irs for options.")
-    -- (1.6.37) Once per update, right under the load
-    -- line: what changed, in one sentence.
+    -- (1.2.2) No load line, no update line: both chat
+    -- lines are deleted (Jason's ruling, 2026-12-21).
+    -- The version mark still advances silently.
     BRM.CheckVersionNote()
     ticker:SetScript("OnUpdate", function(_, elapsed)
       tickAcc = tickAcc + elapsed
