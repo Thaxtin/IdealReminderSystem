@@ -1,5 +1,15 @@
 # Ideal Reminder System — Changelog
 
+## 1.3.0
+New: a spell reminder now stays quiet while that
+spell is on cooldown, and comes back when the spell
+is ready — no more nagging for a click that cannot
+work yet.
+Also: the Warlock pet reminder now explains itself
+before your first summon, and the Infernal Stone
+reminder recognises the summon spell under either
+of its names.
+
 ## 1.2.2
 Also: the About page is tidied up — where to open
 the panel, where to ask questions or report a

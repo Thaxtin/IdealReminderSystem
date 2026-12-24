@@ -121,30 +121,11 @@ local function SanitizeGlobalDB(db)
   if type(db.relPoint) ~= "string" then db.relPoint = nil end
   if type(db.x) ~= "number" then db.x = nil end
   if type(db.y) ~= "number" then db.y = nil end
-  -- (1.6.47-T) The test-build anomaly log (see TestLogNote
-  -- in the helpers): account-wide, capped at 200 entries,
-  -- plain fields only (a number stamp, two short strings).
-  -- A damaged entry is dropped here and the cap re-applied;
-  -- in a clean (non -T) build the whole store is dropped,
-  -- so a shipping build's file carries no log at all.
-  if type(db.testLog) ~= "table" then
-    db.testLog = nil
-  elseif type(BRM.VERSION) ~= "string"
-     or BRM.VERSION:sub(-2) ~= "-T" then
-    db.testLog = nil
-  else
-    local clean = {}
-    for i = 1, #db.testLog do
-      local e = db.testLog[i]
-      if type(e) == "table" and type(e.t) == "number"
-         and type(e.kind) == "string"
-         and type(e.site) == "string" then
-        clean[#clean + 1] = { t = e.t, kind = e.kind, site = e.site }
-      end
-    end
-    while #clean > 200 do table.remove(clean, 1) end
-    db.testLog = clean
-  end
+  -- (1.3.0) Purge: the test builds' anomaly log lived in
+  -- this store (db.testLog); the logging machinery is gone
+  -- from the shipping build, and any log a test build banked
+  -- here is dropped, so the shipping file carries none.
+  db.testLog = nil
   return db
 end
 
@@ -215,65 +196,15 @@ local IsSecretValue = issecretvalue
   and function(v) return issecretvalue(v) == true end
   or function() return false end
 
--- (1.6.47-T) Test-build anomaly log (family rule, 2026-12-14:
--- test builds log by default — lean, capped, and never in a
--- shipping build). The sweep's guard helpers call TestLogNote
--- when a value arrives secret/unreadable or a guarded read
--- fails: ONLY anomalies are banked, never ordinary events.
--- Gate: notes write ONLY while the build's version carries
--- the -T marker; in a clean build this returns before the
--- store is touched, SanitizeGlobalDB drops any stored log,
--- and the ship rebuild removes this block entirely — the
--- release build is inert by construction, not just quiet.
--- Store: GlobalDB.testLog, a ring capped at 200 entries
--- (oldest fall off), each entry plain data only — a time()
--- stamp, a short kind tag, a short site string. A secret
--- value itself is NEVER stored; kind/site are our own short
--- literals, judged plain before they are written. Lean: a
--- per-site session cap keeps one hot site from filling the
--- ring (25 notes per site per session). No UI, no settings,
--- no chat output — the log is silent.
-local TEST_LOG_CAP = 200
-local TEST_LOG_SITE_CAP = 25
-local testLogSiteCounts = {}
-local function TestLogActive()
-  return type(BRM.VERSION) == "string"
-    and BRM.VERSION:sub(-2) == "-T"
-end
-local function TestLogNote(kind, site)
-  if not TestLogActive() then return end
-  if type(kind) ~= "string" or IsSecretValue(kind) then return end
-  if type(site) ~= "string" or IsSecretValue(site) then return end
-  local seen = (testLogSiteCounts[site] or 0) + 1
-  testLogSiteCounts[site] = seen
-  if seen > TEST_LOG_SITE_CAP then return end
-  local stamp = 0
-  if type(time) == "function" then
-    local okT, t = pcall(time)
-    if okT and type(t) == "number" and not IsSecretValue(t) then
-      stamp = t
-    end
-  end
-  local gdb = GlobalDB()
-  if type(gdb.testLog) ~= "table" then gdb.testLog = {} end
-  local log = gdb.testLog
-  log[#log + 1] = { t = stamp, kind = kind, site = site }
-  while #log > TEST_LOG_CAP do table.remove(log, 1) end
-end
-BRM.TestLogNote = TestLogNote
-BRM.TestLogActive = TestLogActive
-
 local function SpellInfo(nameOrId)
   if not (C_Spell and C_Spell.GetSpellInfo) then return nil end
   local ok, info = pcall(C_Spell.GetSpellInfo, nameOrId)
   if not ok then
-    TestLogNote("error", "SpellInfo")
     return nil
   end
   if type(info) ~= "table" then return nil end
   local name = info.name
   if IsSecretValue(name) then
-    TestLogNote("secret", "SpellInfo.name")
     return nil
   end
   if type(name) ~= "string" then return nil end
@@ -396,6 +327,40 @@ function BRM.SpellDisplayName(spell)
 end
 BRM.FirstKnownSpell = FirstKnownSpell
 
+-- (1.3.0) Spell-cooldown quieting: a spell reminder whose
+-- cast spell is on its own cooldown stays quiet instead of
+-- nagging "missing, click to cast" for a click that cannot
+-- work yet (Carol's Elune's Light, 2026-12-05). Probe-proven
+-- read (Lab, 2026-12-13): C_Spell.GetSpellCooldown BY SPELL
+-- ID answers a table whose isActive flips on cast; the
+-- duration field is a SECRET value and is never read here.
+-- Name-based reads reported zero while ticking, so the read
+-- is by ID only. Fail safe: anything but a plain
+-- isActive == true (no API, throw, secret, non-table)
+-- answers false and the reminder behaves as before.
+local function SpellCooldownActive(rem)
+  if not (C_Spell and C_Spell.GetSpellCooldown) then
+    return false
+  end
+  local spell = BRM.ResolveCastSpell(rem)
+  if not spell and rem.isCustom and rem.name
+     and BRM.SpellKnownByName(rem.name) then
+    spell = rem.name
+  end
+  if not spell then return false end
+  local info = SpellInfo(spell)
+  if not info or not info.spellID then return false end
+  local ok, cd = pcall(C_Spell.GetSpellCooldown, info.spellID)
+  if not ok then
+    return false
+  end
+  if type(cd) ~= "table" then return false end
+  local active = cd.isActive
+  if IsSecretValue(active) then return false end
+  return active == true
+end
+BRM.SpellCooldownActive = SpellCooldownActive
+
 local function FmtTime(sec)
   sec = math.max(0, math.floor(sec + 0.5))
   if sec >= 3600 then return math.floor(sec / 3600) .. "h" end
@@ -420,9 +385,6 @@ local IsSecret = issecretvalue and function(v) return issecretvalue(v) == true e
 local function SafeNum(v, fallback)
   if type(v) == "number" then
     if not IsSecret(v) then return v end
-    -- (1.6.47-T) A present-but-secret number is an anomaly;
-    -- an absent one is ordinary and banks nothing.
-    TestLogNote("secret", "SafeNum")
   end
   return fallback
 end
@@ -431,12 +393,10 @@ local function SafeItemName(id)
   if not (C_Item and C_Item.GetItemNameByID) then return nil end
   local ok, n = pcall(C_Item.GetItemNameByID, id)
   if not ok then
-    TestLogNote("error", "SafeItemName")
     return nil
   end
   if type(n) == "string" then
     if IsSecret(n) then
-      TestLogNote("secret", "SafeItemName")
       return nil
     end
     return n
@@ -451,7 +411,6 @@ local function ContainerSlots(bag)
     return 0
   end
   local ok, n = pcall(C_Container.GetContainerNumSlots, bag)
-  if not ok then TestLogNote("error", "ContainerSlots") end
   return SafeNum(ok and n or nil, 0)
 end
 local function ContainerInfo(bag, slot)
@@ -460,15 +419,11 @@ local function ContainerInfo(bag, slot)
   end
   local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
   if not ok then
-    TestLogNote("error", "ContainerInfo")
     return nil
   end
   if type(info) ~= "table" then return nil end
   local out = {}
   out.itemID = SafeNum(info.itemID, nil)
-  if type(info.itemName) == "string" and IsSecret(info.itemName) then
-    TestLogNote("secret", "ContainerInfo.itemName")
-  end
   if type(info.itemName) == "string" and not IsSecret(info.itemName) then
     out.itemName = info.itemName
   end
@@ -556,11 +511,6 @@ local function ScanUnitInner(unit)
     local a = C_UnitAuras.GetAuraDataByIndex(unit, i, "HELPFUL")
     if not a then break end
     local okN, name = pcall(function() return a.name end)
-    if not okN then
-      TestLogNote("error", "ScanUnit.auraName")
-    elseif name and IsSecret(name) then
-      TestLogNote("secret", "ScanUnit.auraName")
-    end
     if not okN or not name or IsSecret(name) then
       nameFailed = true
     else
@@ -583,12 +533,6 @@ local function ScanUnitInner(unit)
         entry.expirationTime = (exp and not IsSecret(exp)) and exp or 0
         local apps = a.applications
         entry.stacks = (apps and not IsSecret(apps)) and apps or 0
-        -- (1.6.47-T) One note per aura whose fields arrived
-        -- secret (the values themselves are never stored).
-        if IsSecret(sid) or IsSecret(ic) or IsSecret(src)
-           or IsSecret(dur) or IsSecret(exp) or IsSecret(apps) then
-          TestLogNote("secret", "ScanUnit.auraFields")
-        end
       end)
       out[#out + 1] = entry
     end
@@ -605,7 +549,6 @@ local function ScanUnit(unit)
   -- treat the whole read as unreadable rather than throwing every tick.
   local ok, res = pcall(ScanUnitInner, unit)
   if ok then return res end
-  TestLogNote("error", "ScanUnit")
   return nil
 end
 
@@ -2415,8 +2358,21 @@ local function Rebuild()
           gated = true
         end
       end
-      if rem.requiresSpell and not BRM.SpellKnownByName(rem.requiresSpell) then
-        gated = true
+      if rem.requiresSpell then
+        -- (1.3.0) requiresSpell may name alternatives
+        -- (a list): knowing ANY one opens the gate. The
+        -- Infernal Stone gate lists both "Inferno" and
+        -- "Summon Infernal" — Forever sources name the
+        -- spell Inferno, Thaxtin holds it is Summon
+        -- Infernal; either spelling in the spellbook
+        -- works, and level 50 settles it for free.
+        local names = type(rem.requiresSpell) == "table"
+          and rem.requiresSpell or { rem.requiresSpell }
+        local known = false
+        for _, nm in ipairs(names) do
+          if BRM.SpellKnownByName(nm) then known = true break end
+        end
+        if not known then gated = true end
       end
       if rem.castList and not FirstKnownSpell(rem) then gated = true end
       if not gated then
@@ -2459,6 +2415,18 @@ local function Rebuild()
           state, remaining, extra, aura, holderUnit = PartyBuffState(rem)
         end
         if state == "unknown" then state = nil end
+        -- (1.3.0) Cooldown quieting: a missing spell
+        -- reminder whose cast spell is on cooldown sits
+        -- quiet until the spell is ready; the 1s ticker
+        -- rebuild brings it back on its own. Only the
+        -- "missing" nag quiets — expiring/low warnings
+        -- still speak, and item/emergency/pet kinds keep
+        -- their own cooldown handling.
+        if state == "missing" and not inTest
+           and (rem.castList or rem.spells or rem.isCustom)
+           and SpellCooldownActive(rem) then
+          state = nil
+        end
         if inTest and not state then state = "expiring"; remaining = 300 end
         if state then
           local icon = rem.icon
@@ -2798,6 +2766,22 @@ local function SlotTooltip(self)
     -- is and that the choice of holder is the player's.
     GameTooltip:AddLine("You carry a Soulstone — use it from "
       .. "your bags to choose who gets it", 0.85, 0.85, 0.85, true)
+  end
+  if rem.kind == "pet" and rem.class == "WARLOCK"
+     and not self.castText then
+    -- (1.3.0) Cold start: the re-summon click arms only
+    -- after IRS has seen this character summon once
+    -- (CharDB lastPetSpell). Until then the slot is
+    -- inert — say why, and what arms it, instead of
+    -- leaving a dead button unexplained. Gated on
+    -- castText being absent so it can never contradict
+    -- an armed "Click to summon" line.
+    local rec = CharDB().lastPetSpell
+    if not (type(rec) == "table" and rec.id) then
+      GameTooltip:AddLine("Summon your demon once and "
+        .. "this slot will offer re-summon",
+        0.85, 0.85, 0.85, true)
+    end
   end
   if rem.useItem and not alert.useItemId and not alert.useArmedId then
     -- (1.6.2) The granting item is not carried: the slot stays
@@ -3574,13 +3558,9 @@ end
 local function PlainValue(v, want)
   if type(v) ~= want then return false end
   if IsSecret(v) then
-    -- (1.6.47-T) A right-typed but secret summon value is
-    -- exactly the anomaly the test log exists for.
-    TestLogNote("secret", "PlainValue")
     return false
   end
   if canaccessvalue and not canaccessvalue(v) then
-    TestLogNote("secret", "PlainValue.access")
     return false
   end
   return true
