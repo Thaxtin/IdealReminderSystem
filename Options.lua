@@ -1256,26 +1256,16 @@ local function AddCustomBuff(name, spellId, icon)
   -- icon drops to nil (the custom then tracks by name) instead
   -- of being keyed or written into the CharDB customs.
   if IsSecretAny(name) then
-    -- (1.6.47-T) A secret name refused: bank the anomaly
-    -- (judged before the type check — a secret value can
-    -- present with any type).
-    if BRM.TestLogNote then
-      BRM.TestLogNote("secret", "AddCustomBuff.name")
-    end
+    -- A secret name is refused (judged before the type
+    -- check — a secret value can present with any type).
     return
   end
   if type(name) ~= "string" then return end
   if spellId ~= nil and (type(spellId) ~= "number"
      or IsSecretAny(spellId)) then
-    if IsSecretAny(spellId) and BRM.TestLogNote then
-      BRM.TestLogNote("secret", "AddCustomBuff.spellId")
-    end
     spellId = nil
   end
   if icon ~= nil and IsSecretAny(icon) then
-    if BRM.TestLogNote then
-      BRM.TestLogNote("secret", "AddCustomBuff.icon")
-    end
     icon = nil
   end
   local cdb = BRM.CharDB()
@@ -1327,10 +1317,6 @@ local function CurrentPlayerAuras()
       local okA, a = pcall(C_UnitAuras.GetAuraDataByIndex,
         "player", i, "HELPFUL")
       if not okA then
-        -- (1.6.47-T) A throwing aura read is an anomaly.
-        if BRM.TestLogNote then
-          BRM.TestLogNote("error", "CurrentPlayerAuras.read")
-        end
         break
       end
       if not a then break end
@@ -1349,12 +1335,9 @@ local function CurrentPlayerAuras()
       pcall(function()
         local name = a.name
         if IsSecret(name) then
-          -- (1.6.47-T) A secret-named aura skipped: bank it
-          -- (judged before the type check — a secret value
-          -- can present with any type).
-          if BRM.TestLogNote then
-            BRM.TestLogNote("secret", "CurrentPlayerAuras.name")
-          end
+          -- A secret-named aura is skipped (judged before
+          -- the type check — a secret value can present
+          -- with any type).
           return
         end
         if type(name) ~= "string" then return end
@@ -1373,14 +1356,6 @@ local function CurrentPlayerAuras()
         local src = a.sourceUnit
         entry.sourceUnit = (type(src) == "string"
           and not IsSecret(src)) and src or nil
-        -- (1.6.47-T) One note per aura whose fields arrived
-        -- secret (the values themselves are never stored).
-        if IsSecret(sid) or IsSecret(ic) or IsSecret(dur)
-           or IsSecret(exp) or IsSecret(src) then
-          if BRM.TestLogNote then
-            BRM.TestLogNote("secret", "CurrentPlayerAuras.fields")
-          end
-        end
       end)
       if entry then out[#out + 1] = entry end
     end
@@ -1933,11 +1908,6 @@ local function OnAuraButtonClick(btn, button)
       if idx and C_UnitAuras.GetAuraDataByIndex then
         local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex,
           "player", idx, "HELPFUL")
-        if not ok and BRM.TestLogNote then
-          -- (1.2.2-T) A throwing aura read is an anomaly,
-          -- same as CurrentPlayerAuras.read.
-          BRM.TestLogNote("error", "QuickAdd.auraRead")
-        end
         if ok and a and a.name and canaccessvalue(a.name) then
           aura = a
         end
@@ -1958,9 +1928,6 @@ local function OnAuraButtonClick(btn, button)
       if idx >= 1 then
         local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex,
           "player", idx, "HELPFUL")
-        if not ok and BRM.TestLogNote then
-          BRM.TestLogNote("error", "QuickAdd.auraRead")
-        end
         if ok and a and a.name and canaccessvalue(a.name) then
           aura = a break
         end
@@ -3266,16 +3233,22 @@ local function BuildPanel()
   local aboutHeading = Landmarkify(MakeLabel(aboutChild,
     BRM.TITLE .. " " .. HeaderVersion(), 16, -10,
     "GameFontNormalLarge"))
+  -- (1.3.0) The settled one-liner sits directly under
+  -- the title in the About section itself (not the
+  -- banner), per the About-tab rule filed 2026-12-22.
+  local abHook = Creamify(MakeLabel(aboutChild,
+    "The audit you actually want.", 16, -40))
+  aboutBody[#aboutBody + 1] = abHook
   local abAuthor = Creamify(MakeLabel(aboutChild,
-    "Thaxtin, author of the Ideal addons", 16, -44))
+    "Thaxtin, author of the Ideal addons", 16, -66))
   aboutBody[#aboutBody + 1] = abAuthor
   local abOpen = Creamify(MakeWrappedLabel(aboutChild,
     "Open with /irs, the minimap pocketwatch button, "
       .. "or the Titan Panel readout.",
-    16, -70, INNER_W, "GameFontNormal"))
+    16, -92, INNER_W, "GameFontNormal"))
   wideLabels[#wideLabels + 1] = abOpen
   aboutBody[#aboutBody + 1] = abOpen
-  local flowY = -70 - flowH(abOpen, 18) - 14
+  local flowY = -92 - flowH(abOpen, 18) - 14
   local abPointerCF = Creamify(MakeWrappedLabel(aboutChild,
     "For full instructions, questions, or to report a "
       .. "problem, see this addon's page on CurseForge:",
@@ -3366,6 +3339,14 @@ local function BuildPanel()
   -- page scrolls and resets to its top on show, like
   -- About.
   local WHATS_NEW = {
+    { "1.3.0", "New: a spell reminder now stays "
+      .. "quiet while that spell is on cooldown, and "
+      .. "comes back when the spell is ready — no more "
+      .. "nagging for a click that cannot work yet. "
+      .. "Also: the Warlock pet reminder now explains "
+      .. "itself before your first summon, and the "
+      .. "Infernal Stone reminder recognises the "
+      .. "summon spell under either of its names." },
     { "1.2.2", "Also: the About page is tidied up — "
       .. "where to open the panel, where to ask "
       .. "questions or report a problem, and the other "
@@ -3411,15 +3392,6 @@ local function BuildPanel()
       .. "— on this client that was causing errors in the "
       .. "game's own health text. The click still uses the "
       .. "stone; open the window with C as usual." },
-    { "1.1.0", "New: tracking a buff that comes from an "
-      .. "item got easier — Shift+Alt+click the buff on "
-      .. "you and, when it isn't a spell you know and the "
-      .. "buff is your own, the addon asks you to "
-      .. "Shift+Alt+click the item it comes from; the "
-      .. "reminder's click then uses that item. The "
-      .. "note's × closes it without linking. The Link "
-      .. "item button on the Reminders tab still links "
-      .. "one later." },
   }
   local wnScroll = MakePageScroll(content.whatsnew)
   BRM._whatsNewScroll = wnScroll

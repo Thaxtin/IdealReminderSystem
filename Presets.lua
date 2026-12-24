@@ -93,7 +93,7 @@ BRM.TITLE = "Ideal Reminder System"
 -- (Test build: Jason's T marker, so a build out for live
 -- testing can never be mistaken for the shipped build in
 -- game; the marker drops for the shipping build.)
-BRM.VERSION = "1.2.2"
+BRM.VERSION = "1.3.0"
 -- (1.6.47) The what's-new one-liner for THIS build,
 -- mirrored at the top of the What's New list. (It was
 -- once printed in chat on the first login after an
@@ -102,10 +102,9 @@ BRM.VERSION = "1.2.2"
 -- where they live — rewritten every build, never
 -- accumulated here (the What's New list carries the
 -- recent history).
-BRM.WHATSNEW = "Also: the About page is tidied up, "
-  .. "IRS no longer prints chat lines on login or "
-  .. "update, and the minimap and Titan button "
-  .. "tooltips now match and show what is active."
+BRM.WHATSNEW = "New: a spell reminder now stays "
+  .. "quiet while that spell is on cooldown, and "
+  .. "comes back when the spell is ready."
 
 BRM.Presets = {
   -- ================= Universal (every class) =================
@@ -444,8 +443,12 @@ BRM.Presets = {
     items = { 6265 }, min = 3, requiresSpell = "Drain Soul",
     canTrim = true, max = 20 },
   { key = "war_infernalstone", class = "WARLOCK", kind = "item", label = "Infernal Stone",
-    -- (1.6.33) Learn-gate: the stone is Summon Infernal's reagent.
-    items = { 5565 }, min = 1, requiresSpell = "Summon Infernal" },
+    -- (1.6.33) Learn-gate: the stone is the Infernal
+    -- summon's reagent. (1.3.0) Both spell names listed:
+    -- Forever sources call it "Inferno", Thaxtin holds
+    -- "Summon Infernal" — knowing either opens the gate.
+    items = { 5565 }, min = 1,
+    requiresSpell = { "Inferno", "Summon Infernal" } },
   { key = "war_figurine", class = "WARLOCK", kind = "item", label = "Demonic Figurine",
     -- (1.6.33) Learn-gate: the figurine is Ritual of Doom's reagent.
     items = { 16583 }, min = 1, requiresSpell = "Ritual of Doom" },
