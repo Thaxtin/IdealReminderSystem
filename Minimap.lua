@@ -75,6 +75,19 @@ local function MakeButton()
   border:SetPoint("TOPLEFT", button, "TOPLEFT", 0, 0)
   border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
 
+  -- (SOP section 27) Red T badge, T staging identity only.
+  if BRM.IsTestBuild and BRM.IsTestBuild() then
+    local badge = button:CreateFontString(nil,
+      "OVERLAY", "GameFontNormalLarge")
+    badge:SetPoint("BOTTOMRIGHT", button,
+      "BOTTOMRIGHT", 2, -2)
+    badge:SetText("|cffff0000T|r")
+  end
+
+  -- (1.4.0, SOP section 22) Hover highlight on every family button.
+  button:SetHighlightTexture(
+    "Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+
   button:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     -- (1.6.47) Mirror rule (2026-12-14): the minimap button's
@@ -85,17 +98,22 @@ local function MakeButton()
     -- tooltip, one builder in Core) between the header and
     -- the click lines, in the standard words. The drag
     -- line is minimap-only.
-    GameTooltip:SetText("IRS " .. (BRM.TocVersion
-      and BRM.TocVersion() or BRM.VERSION or ""))
+    -- (1.4.0) Colour identity: header gold, information
+    -- cream (embedded in the shared lines), click lines
+    -- grey — identical words/order/colours every surface.
+    GameTooltip:SetText("|cffffd200IRS " .. (BRM.TocVersion
+      and BRM.TocVersion() or BRM.VERSION or "") .. "|r")
     if BRM.ButtonTooltipInfoLines then
       for _, line in ipairs(BRM.ButtonTooltipInfoLines()) do
         GameTooltip:AddLine(line, 1, 1, 1)
       end
     end
     GameTooltip:AddLine(" ", 1, 1, 1)
-    GameTooltip:AddLine("Left click: toggle panel", 1, 1, 1)
-    GameTooltip:AddLine("Left click and hold: drag", 1, 1, 1)
-    GameTooltip:AddLine("Right click: Options", 1, 1, 1)
+    GameTooltip:AddLine(
+      "|cffb3b3b3Left click: toggle panel|r")
+    GameTooltip:AddLine(
+      "|cffb3b3b3Left click and hold: drag|r")
+    GameTooltip:AddLine("|cffb3b3b3Right click: Options|r")
     GameTooltip:Show()
   end)
   button:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -148,7 +166,7 @@ local function MakeButton()
         "UIDropDownMenuTemplate")
       ddInitialize(minimapMenu, function()
         local info = ddCreateInfo()
-        info.text = "Open Panel"
+        info.text = "|cffebe6d6Open Panel|r"
         info.notCheckable = true
         info.func = function()
           if BRM.ToggleOptions then BRM.ToggleOptions() end
@@ -156,7 +174,7 @@ local function MakeButton()
         ddAddButton(info)
         if ddAddSeparator then ddAddSeparator() end
         info = ddCreateInfo()
-        info.text = "Sound"
+        info.text = "|cffebe6d6Sound|r"
         info.checked = BRM.GlobalDB().sound
         info.func = function()
           local gdb = BRM.GlobalDB()
@@ -166,7 +184,7 @@ local function MakeButton()
         end
         ddAddButton(info)
         info = ddCreateInfo()
-        info.text = "Pulse"
+        info.text = "|cffebe6d6Pulse|r"
         info.checked = BRM.GlobalDB().pulseMissing
         info.func = function()
           local gdb = BRM.GlobalDB()
@@ -178,9 +196,43 @@ local function MakeButton()
           if BRM.RefreshDisplay then BRM.RefreshDisplay() end
         end
         ddAddButton(info)
+        -- (1.4.0, Thaxtin 2026-12-27) Vendor toggles on
+        -- the right-click menu: same checkmark shape as
+        -- Sound / Pulse above, writing through
+        -- VendorSetSetting so Settings ticks and the
+        -- vendor panel mirror live. Restock stays
+        -- panel-only (per-visit action, not a switch).
+        if ddAddSeparator then ddAddSeparator() end
+        for _, e in ipairs({
+          { "Auto-repair", "vendorAutoRepair" },
+          { "Auto-sell greys", "vendorAutoSell" },
+          { "Guild funds", "vendorGuildRepair" },
+        }) do
+          info = ddCreateInfo()
+          info.text = "|cffebe6d6" .. e[1] .. "|r"
+          info.checked = BRM.GlobalDB()[e[2]]
+          local key = e[2]
+          info.func = function()
+            local gdb = BRM.GlobalDB()
+            if BRM.VendorSetSetting then
+              BRM.VendorSetSetting(key, not gdb[key])
+            else
+              gdb[key] = not gdb[key]
+            end
+          end
+          ddAddButton(info)
+        end
       end)
     end
     ddToggle(1, nil, minimapMenu, button, 0, 0)
+    -- Panel is TOOLTIP strata level 100; DropDownList1
+    -- opens FULLSCREEN_DIALOG beneath it (sound-menu live
+    -- catch 2026-12-27, Options.lua). Raise above panel.
+    local list = _G.DropDownList1
+    if list and list.SetFrameStrata then
+      pcall(list.SetFrameStrata, list, "TOOLTIP")
+      pcall(list.SetFrameLevel, list, 200)
+    end
   end
   BRM._minimapMenuToggle = ToggleMinimapMenu
 

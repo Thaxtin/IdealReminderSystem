@@ -1,5 +1,26 @@
 # Ideal Reminder System — Changelog
 
+## 1.4.0
+New: a Vendor panel at merchants — optional
+auto-repair and grey-selling (both off until you tick
+them in Settings), plus a restock list for your item
+reminders. Greys sell in lots of 12 so buyback always
+holds the last lot, and holding Shift as you open a
+merchant skips the visit.
+Also: the minimap, Titan and broker tooltips and menus
+now match in colour.
+Fix: the alert sound no longer repeats when an alert
+flickers in combat.
+New: choose your reminder bell in Settings — the
+dropdown next to the sound tick previews each of the
+24 bells.
+Fix: guild-funds repair no longer needs a guild bank
+visit first, and the Soulstone reminder no longer
+mistakes a quest soulstone for yours.
+Also: right-clicking the minimap or Titan button now
+carries the auto-repair, auto-sell and guild-funds
+switches.
+
 ## 1.3.0
 New: a spell reminder now stays quiet while that
 spell is on cooldown, and comes back when the spell

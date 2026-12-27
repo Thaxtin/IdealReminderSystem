@@ -10,6 +10,62 @@
 BRM = BRM or {}
 local BRM = BRM
 
+-- (1.4.0) Global reminder-sound choice (Thaxtin settled
+-- 2026-12-27: global, dropdown next to the Sound tick).
+-- Short curated list of the game's own sounds, plain
+-- names, no shipped audio. Every ID verified against
+-- Forever data (irs-sound-list.md, 2026-12-07, rechecked
+-- 2026-12-27): 8959 proven live (the previous default),
+-- 8960/888/3081/12867 constants table + Wowhead Forever
+-- sound pages, 878 Wowhead Forever iQuestComplete page.
+-- Bells added 2026-12-27 (Thaxtin): 5274 AuctionWindowOpen,
+-- 6555 ShaysBell, 6675 BellTollTribal — each a Wowhead
+-- Forever (1.60.1) sound page; 5274 also IDATA's peer pick.
+-- SOP §26 (Thaxtin, 2026-12-27): the complete 24
+-- live-verified bell list, canonical copy in
+-- bell-sounds-forever-verified-2026-12-27.md.
+BRM.SOUNDS = {
+  { name = "Shay's Bell", id = 6555 },
+  { name = "Bell Toll Horde", id = 6595 },
+  { name = "Bell Toll Night Elf", id = 6674 },
+  { name = "Bell Toll Tribal", id = 6675 },
+  { name = "Bell Toll Alliance", id = 7256 },
+  { name = "Lordaeron Bell", id = 4225 },
+  { name = "Nightmare Bell Open", id = 8156 },
+  { name = "Auction Bell", id = 5274 },
+  { name = "Alarm Clock 2", id = 12867 },
+  { name = "Alarm Clock 3", id = 12889 },
+  { name = "Alarm Clock 1", id = 18871 },
+  { name = "Ready Check", id = 8960 },
+  { name = "Dark Iron Bell Destroy", id = 18279 },
+  { name = "Divine Bell Destroyed", id = 34386 },
+  { name = "Boralus Church Bell", id = 172713 },
+  { name = "Bastion Corrupted Bell", id = 172754 },
+  { name = "Bell Chimes Loop", id = 232003 },
+  { name = "Buoy Bell", id = 294437 },
+  { name = "Alert Bell Ring", id = 316493 },
+  { name = "Alert Bell Trill", id = 316712 },
+  { name = "Alert Slot Bell", id = 316717 },
+  { name = "Alert War3 Bell", id = 316773 },
+  { name = "Alert War3 Shimmer Bell", id = 316779 },
+  { name = "Alarm Bell Triangle", id = 321009 },
+}
+-- Default reminder sound: Shay's Bell (Thaxtin,
+-- 2026-12-27) — for ALL installs: a one-time migration
+-- in SanitizeGlobalDB overwrites any earlier saved
+-- soundId once, then later picks stick (they can go
+-- change it if they want).
+BRM.DEFAULT_SOUND_ID = 6555
+function BRM.SoundName(id)
+  for _, snd in ipairs(BRM.SOUNDS) do
+    if snd.id == id then return snd.name end
+  end
+  for _, snd in ipairs(BRM.SOUNDS) do
+    if snd.id == BRM.DEFAULT_SOUND_ID then return snd.name end
+  end
+  return BRM.SOUNDS[1].name
+end
+
 -- ---------------------------------------------------------------- DB ----
 -- IdealReminderSystemDB (account): frame position, scale, locked, sound.
 -- IdealReminderSystemCharDB (per character): preset overrides + custom reminders.
@@ -84,6 +140,21 @@ local function SanitizeGlobalDB(db)
   -- nudge, not a nag. Only fills an unset value: anyone who
   -- chose OFF keeps OFF.
   if type(db.sound) ~= "boolean" then db.sound = true end
+  -- (1.4.0) Shay's Bell default for all (Thaxtin,
+  -- 2026-12-27): one-time migration overwrites any
+  -- earlier saved soundId exactly once; the flag makes
+  -- every later pick stick.
+  if db.shaysBellDefaultApplied ~= true then
+    db.soundId = BRM.DEFAULT_SOUND_ID
+    db.shaysBellDefaultApplied = true
+  end
+  -- Chosen reminder sound: must be one of the curated
+  -- IDs, anything else falls back to the default.
+  local soundOk = false
+  for _, snd in ipairs(BRM.SOUNDS) do
+    if db.soundId == snd.id then soundOk = true end
+  end
+  if not soundOk then db.soundId = BRM.DEFAULT_SOUND_ID end
   if type(db.scale) ~= "number" then db.scale = 1 end
   -- Display settings (1.4.1, Fault 7).
   if db.layout ~= "list" then db.layout = "icons" end
@@ -106,6 +177,26 @@ local function SanitizeGlobalDB(db)
   -- 2026-12-05): shown by default; the Settings tick
   -- hides it, and /irs is the way back in.
   if type(db.minimapShow) ~= "boolean" then db.minimapShow = true end
+  -- (1.4.0) Vendor chores default OFF — automation at a
+  -- merchant is the player's explicit say-so, never the
+  -- out-of-box behaviour (every peer defaults ON; IRS is
+  -- the deliberate exception). Guild funds is a sub-tick
+  -- under auto-repair and means nothing without it.
+  if type(db.vendorAutoRepair) ~= "boolean" then
+    db.vendorAutoRepair = false
+  end
+  if type(db.vendorGuildRepair) ~= "boolean" then
+    db.vendorGuildRepair = false
+  end
+  if type(db.vendorAutoSell) ~= "boolean" then
+    db.vendorAutoSell = false
+  end
+  -- Vendor panel collapse (Thaxtin, 2026-12-26):
+  -- remembered between merchants and sessions;
+  -- expanded out of the box.
+  if type(db.vendorPanelCollapsed) ~= "boolean" then
+    db.vendorPanelCollapsed = false
+  end
   -- Options panel size (1.5.0, Feature 1): persisted across
   -- sessions, restored on open; nil = the default 580x560.
   if type(db.panelW) ~= "number" then db.panelW = nil end
@@ -121,11 +212,6 @@ local function SanitizeGlobalDB(db)
   if type(db.relPoint) ~= "string" then db.relPoint = nil end
   if type(db.x) ~= "number" then db.x = nil end
   if type(db.y) ~= "number" then db.y = nil end
-  -- (1.3.0) Purge: the test builds' anomaly log lived in
-  -- this store (db.testLog); the logging machinery is gone
-  -- from the shipping build, and any log a test build banked
-  -- here is dropped, so the shipping file carries none.
-  db.testLog = nil
   return db
 end
 
@@ -149,6 +235,17 @@ end
 
 BRM.CharDB = CharDB
 BRM.GlobalDB = GlobalDB
+
+-- Test-build tell (SOP section 27): active only in T
+-- staging identity — version carries -T or BRM.NAME
+-- carries the T prefix. Publish drops both, so the
+-- marker (gold load line, red T badges) goes dark.
+function BRM.IsTestBuild()
+  return (type(BRM.VERSION) == "string"
+      and BRM.VERSION:sub(-2) == "-T")
+    or (type(BRM.NAME) == "string"
+      and BRM.NAME:sub(1, 1) == "T")
+end
 
 -- (1.6.47) The standard Warlock demon summons — the ONLY
 -- spells the pet re-summon piece learns or arms. Deliberately
@@ -459,22 +556,26 @@ end
 function BRM.ButtonTooltipInfoLines()
   local alerts = (BRM.Engine and BRM.Engine.alerts) or {}
   local lines = {}
+  -- (1.4.0) Colour identity: colours are EMBEDDED in the
+  -- shared lines (information cream), never added per
+  -- surface, so minimap / Titan / broker render identically.
   if #alerts == 0 then
-    lines[#lines + 1] = "Active reminders: none"
+    lines[#lines + 1] = "|cffebe6d6Active reminders: none|r"
     return lines
   end
-  lines[#lines + 1] = "Active reminders: " .. #alerts
+  lines[#lines + 1] = "|cffebe6d6Active reminders: "
+    .. #alerts .. "|r"
   local shown = math.min(#alerts, 10)
   for i = 1, shown do
     local a = alerts[i]
     local name = (a.rem and (a.rem.label or a.rem.name))
       or "Reminder"
     if a.holder then name = name .. " — " .. a.holder end
-    lines[#lines + 1] = "  " .. name
+    lines[#lines + 1] = "|cffebe6d6  " .. name .. "|r"
   end
   if #alerts > shown then
-    lines[#lines + 1] = string.format("  …and %d more",
-      #alerts - shown)
+    lines[#lines + 1] = string.format(
+      "|cffebe6d6  …and %d more|r", #alerts - shown)
   end
   return lines
 end
@@ -706,6 +807,7 @@ local Engine = {
   testUntil = 0,
   alerts = {},                -- current display list
   wasActive = {},             -- [key] = true if shown last evaluate
+  lastActiveAt = {},          -- [key] = GetTime() last rebuild it showed
 }
 BRM.Engine = Engine
 
@@ -1560,15 +1662,23 @@ end
 BRM.RefreshStones = RefreshStones
 
 -- (1.6.47) The carried Soulstone: the conjured item in the
--- bags, found BY NAME like the weapon stones (every rank's
--- name ends in "Soulstone"; the item is unique, so the
--- first match is the only match). The party scan reads the
+-- bags, found by EXACT rank name. A name-tail match also
+-- caught quest items ending in "Soulstone" ("Amberhall's
+-- Soulstone", Thaxtin live 2026-12-27) and armed the
+-- reminder click with the quest item — exact names only.
+-- The party scan reads the
 -- BUFF on a person; this is the other half of the
 -- reminder's world — a stone made but not yet used. Before
 -- this read existed, that state rendered as "Missing" and
 -- the slot offered a conjure the game refuses (Thaxtin,
 -- live, 2026-12-19: a stone in his bags and on his action
 -- bar, and the slot still offering Create Soulstone).
+local SOULSTONE_NAMES = {
+  ["Minor Soulstone"] = true, ["Lesser Soulstone"] = true,
+  ["Soulstone"] = true, ["Greater Soulstone"] = true,
+  ["Major Soulstone"] = true, ["Master Soulstone"] = true,
+  ["Demonic Soulstone"] = true,
+}
 local function RefreshSoulstone()
   Engine.soulstoneCache = nil
   if not (C_Container and C_Container.GetContainerNumSlots) then
@@ -1580,7 +1690,7 @@ local function RefreshSoulstone()
       local info = ContainerInfo(bag, slot)
       if info and info.itemID then
         local name = info.itemName or SafeItemName(info.itemID)
-        if type(name) == "string" and name:sub(-9) == "Soulstone" then
+        if type(name) == "string" and SOULSTONE_NAMES[name] then
           Engine.soulstoneCache = { itemId = info.itemID, name = name }
           return
         end
@@ -2586,10 +2696,34 @@ local function Rebuild()
           end
           alerts[#alerts + 1] = alert
           activeNow[rem.key] = true
-          -- Sound once, when an alert first appears (buff dropped/low).
-          if not Engine.wasActive[rem.key] and GlobalDB().sound
-             and not inTest then
-            pcall(PlaySound, 8959, "Master")
+          -- Sound once, when an alert first appears (buff
+          -- dropped/low). Anti-flap (Thaxtin live,
+          -- 2026-12-27: the sound fired on EVERY wand hit):
+          -- wasActive is replaced wholesale each rebuild, so
+          -- ONE rebuild where the state reads nil erases the
+          -- memory and the next appearance counts as "first"
+          -- again. In combat several classes can read nil for
+          -- a single rebuild between hits — an emergency
+          -- threshold hovered over by regen/drain (live read,
+          -- no hysteresis), a missing-buff alert quieted by
+          -- the GCD/cooldown check, a stale aura snapshot
+          -- answering "unknown", a weapon-enchant read coming
+          -- back unreadable — and each wand shot drives a
+          -- rebuild (UNIT_SPELLCAST_SUCCEEDED), so the flap
+          -- sounded per hit. The sound now also requires the
+          -- alert to have been ABSENT for a real stretch:
+          -- lastActiveAt stamps every rebuild it shows, and
+          -- a reappearance within 5 seconds of last showing
+          -- is a flap, not news. A genuine new alert (absent
+          -- 5s+, or never shown) still sounds; the display
+          -- itself is unchanged either way.
+          if not inTest then
+            local lastShown = Engine.lastActiveAt[rem.key]
+            if not Engine.wasActive[rem.key] and GlobalDB().sound
+               and (not lastShown or now - lastShown >= 5) then
+              pcall(PlaySound, GlobalDB().soundId or BRM.DEFAULT_SOUND_ID, "Master")
+            end
+            Engine.lastActiveAt[rem.key] = now
           end
         end
       end
@@ -3708,6 +3842,14 @@ ev:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     -- lines are deleted (Jason's ruling, 2026-12-21).
     -- The version mark still advances silently.
     BRM.CheckVersionNote()
+    -- (SOP section 27) One gold line in T staging only;
+    -- publish identity never prints it.
+    if BRM.IsTestBuild and BRM.IsTestBuild()
+       and DEFAULT_CHAT_FRAME then
+      DEFAULT_CHAT_FRAME:AddMessage(
+        "|cffffd200TEST BUILD RUNNING: IRS "
+        .. BRM.VERSION .. "|r")
+    end
     ticker:SetScript("OnUpdate", function(_, elapsed)
       tickAcc = tickAcc + elapsed
       if tickAcc >= 1 then

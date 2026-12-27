@@ -535,6 +535,7 @@ end
 local OpenFoodMenu, CloseFoodMenu
 
 local remList
+local cdSkipWarned -- items already told CD is unavailable
 local function RenderReminders()
   remList.data = BRM.GetEffectiveReminders()
   -- Live status per reminder key, from the same Engine evaluation
@@ -854,20 +855,29 @@ local function RenderReminders()
         or mode == "cd" and "cooldown:" or "warn below:")
       row.minBox:SetShown(mode ~= "cd")
       row.modeBtn:SetScript("OnClick", function()
-        -- (1.6.32) Three modes: Low -> Goal -> CD -> Low.
-        -- CD is gated: a single item (not a ladder) that
-        -- actually has a use effect — anything else has no
-        -- cooldown to watch, and the row says so instead
-        -- of switching into a dead mode.
+        -- Three modes: Low -> Goal -> CD -> Low. CD needs a
+        -- single item with a use effect; anything else has
+        -- no cooldown to watch, so the cycle SKIPS CD
+        -- (Goal -> Low) instead of refusing and trapping
+        -- the button on Goal (live catch 2026-12-26: the
+        -- refusal returned without advancing, so every
+        -- further click re-printed the same line). The
+        -- explanation prints once per item per session.
         local nm = (mode == "low") and "goal"
           or (mode == "goal") and "cd" or "low"
         if nm == "cd" and (not rem.itemId
            or not BRM.ItemUseSpell
            or not BRM.ItemUseSpell(rem.itemId)) then
-          BRM.Print((rem.label or rem.name or "That item")
-            .. " has no use effect — cooldown watch needs"
-            .. " an item you can use.")
-          return
+          nm = "low"
+          cdSkipWarned = cdSkipWarned or {}
+          local wk = rem.itemId or rem.key or rem.label
+          if wk and not cdSkipWarned[wk] then
+            cdSkipWarned[wk] = true
+            BRM.Print((rem.label or rem.name or "That item")
+              .. " has no use effect — cooldown watch needs"
+              .. " an item you can use, so its modes are"
+              .. " Low and Goal.")
+          end
         end
         if rem.isCustom then
           cdb.customs[rem.customIndex].mode = nm
@@ -1340,7 +1350,9 @@ local function CurrentPlayerAuras()
           -- with any type).
           return
         end
-        if type(name) ~= "string" then return end
+        if type(name) ~= "string" then
+          return
+        end
         entry = { name = name }
         local sid = a.spellId
         entry.spellId = (type(sid) == "number"
@@ -2426,6 +2438,11 @@ local function ShowTab(name)
     sc.hideTaxiCheck:SetChecked(gdb.hideTaxi)
     sc.hideMountedCheck:SetChecked(gdb.hideMounted)
     sc.minimapCheck:SetChecked(gdb.minimapShow)
+    if sc.vendorRepairCheck then
+      sc.vendorRepairCheck:SetChecked(gdb.vendorAutoRepair)
+      sc.vendorGuildCheck:SetChecked(gdb.vendorGuildRepair)
+      sc.vendorSellCheck:SetChecked(gdb.vendorAutoSell)
+    end
     if not sc.sizeBox:HasFocus() then -- Fix H focus guard
       sc.sizeBox:SetText(tostring(gdb.iconSize or 36))
     end
@@ -2498,10 +2515,17 @@ local function BuildPanel()
   -- banner moved the content area down 24, and the extra 24
   -- here hands that space straight back, so the content
   -- frames keep the exact size they have always had.
-  panel:SetSize(580, 584)
+  -- (1.4.0) Default height 584 → 716: the Settings VENDOR
+  -- section ran past the panel's bottom border (live catch
+  -- 2026-12-26, text outside the frame). Settings content
+  -- ends at -574 from the content top; 716 puts the footer
+  -- band clear below it. Saved heights clamp to the same
+  -- floor so an older saved size cannot re-spill.
+  panel:SetSize(580, 716)
   local gdbSize = BRM.GlobalDB()
   if gdbSize.panelW and gdbSize.panelH then
-    panel:SetSize(gdbSize.panelW, gdbSize.panelH)
+    panel:SetSize(gdbSize.panelW,
+      math.max(716, gdbSize.panelH))
   end
   panel:SetPoint("CENTER")
   panel:SetBackdrop({
@@ -2616,9 +2640,9 @@ local function BuildPanel()
   -- five reminder rows; it can only grow from the default.
   if panel.SetResizable then panel:SetResizable(true) end
   if panel.SetResizeBounds then
-    panel:SetResizeBounds(580, 460, 1200, 1000)
+    panel:SetResizeBounds(580, 716, 1200, 1000)
   elseif panel.SetMinResize then
-    panel:SetMinResize(580, 460)
+    panel:SetMinResize(580, 716)
     if panel.SetMaxResize then panel:SetMaxResize(1200, 1000) end
   end
   panel:SetScript("OnSizeChanged", function() LayoutPanel() end)
@@ -3015,6 +3039,61 @@ local function BuildPanel()
     "Play a sound when a reminder appears", 16, -32,
     function(v) BRM.GlobalDB().sound = v end)
   soundCheck:SetChecked(gdb.sound)
+  -- (1.4.0) Sound choice dropdown beside the tick
+  -- (Thaxtin settled 2026-12-27): curated list from
+  -- Core (BRM.SOUNDS), selecting previews the sound so
+  -- the player hears it before committing; the choice
+  -- saves to the global DB and the alert uses it.
+  local soundBtn = MakeButton(content.settings,
+    "Sound: " .. BRM.SoundName(gdb.soundId), 190, 22)
+  soundBtn:SetPoint("TOPLEFT", content.settings, "TOPLEFT",
+    330, -32)
+  -- Sound menu construction adopted exactly from IDATA's
+  -- live-proven warning-sound dropdown (Panel.lua SoundBtn,
+  -- Thaxtin 2026-12-27: check sibling projects): named
+  -- global UIDropDownMenuTemplate frame, Initialize MENU,
+  -- ToggleDropDownMenu anchored to the button.
+  soundBtn:SetScript("OnClick", function(self)
+    local menu = _G[BRM.NAME .. "SoundMenu"]
+    if not menu then
+      menu = CreateFrame("Frame",
+        BRM.NAME .. "SoundMenu", UIParent,
+        "UIDropDownMenuTemplate")
+    end
+    UIDropDownMenu_Initialize(menu, function(_, level)
+      if level ~= 1 then return end
+      for _, snd in ipairs(BRM.SOUNDS) do
+        local info = UIDropDownMenu_CreateInfo()
+        info.text = snd.name
+        info.checked = BRM.GlobalDB().soundId == snd.id
+        info.isNotRadio = true
+        info.func = function()
+          BRM.GlobalDB().soundId = snd.id
+          soundBtn:SetText("Sound: " .. snd.name)
+          if PlaySound then
+            pcall(PlaySound, snd.id, "Master")
+          end
+        end
+        UIDropDownMenu_AddButton(info, level)
+      end
+    end, "MENU")
+    ToggleDropDownMenu(1, nil, menu, self, 0, 0)
+    -- (1.4.0 live catch, Thaxtin 2026-12-27: dead button
+    -- three builds running.) The button was never dead —
+    -- the menu opened UNDER the panel. This panel sits in
+    -- TOOLTIP strata at level 100 (BuildPanel, to beat
+    -- Forever nameplates); the client's DropDownList1
+    -- opens at FULLSCREEN_DIALOG, one strata BELOW TOOLTIP,
+    -- so the list rendered behind the opaque panel and
+    -- clicks landed on the panel. IDATA's panel sets no
+    -- strata, which is why its identical construction
+    -- works there. Raise the list above the panel.
+    local list = _G.DropDownList1
+    if list and list.SetFrameStrata then
+      pcall(list.SetFrameStrata, list, "TOOLTIP")
+      pcall(list.SetFrameLevel, list, 200)
+    end
+  end)
   local pulseCheck = MakeCheck(content.settings,
     "Pulse missing reminders", 16, -60,
     function(v) BRM.GlobalDB().pulseMissing = v; BRM.RefreshDisplay() end)
@@ -3142,13 +3221,40 @@ local function BuildPanel()
       end
     end)
   minimapCheck:SetChecked(gdb.minimapShow)
+  -- (1.4.0) Vendor section: both chores default OFF;
+  -- guild funds is a sub-tick under auto-repair.
+  MakeSectionHeader(content.settings, "VENDOR", -448)
+  local vendorRepairCheck = MakeCheck(content.settings,
+    "Repair automatically at a merchant", 16, -474,
+    function(v) if BRM.VendorSetSetting then
+      BRM.VendorSetSetting("vendorAutoRepair", v)
+    else BRM.GlobalDB().vendorAutoRepair = v end end)
+  vendorRepairCheck:SetChecked(gdb.vendorAutoRepair)
+  local vendorGuildCheck = MakeCheck(content.settings,
+    "Use guild funds first (when the guild allows it)",
+    40, -502,
+    function(v) BRM.GlobalDB().vendorGuildRepair = v
+      if BRM.VendorRefresh then BRM.VendorRefresh() end end)
+  vendorGuildCheck:SetChecked(gdb.vendorGuildRepair)
+  local vendorSellCheck = MakeCheck(content.settings,
+    "Sell grey items automatically (lots of 12)", 16, -530,
+    function(v) if BRM.VendorSetSetting then
+      BRM.VendorSetSetting("vendorAutoSell", v)
+    else BRM.GlobalDB().vendorAutoSell = v end end)
+  vendorSellCheck:SetChecked(gdb.vendorAutoSell)
+  Creamify(MakeLabel(content.settings,
+    "Hold Shift as you open a merchant to skip a visit.",
+    16, -562, "GameFontNormalSmall"))
   BRM._settingsControls = {
-    sound = soundCheck, scaleText = scaleText, layoutBtn = layoutBtn,
+    sound = soundCheck, soundBtn = soundBtn, scaleText = scaleText, layoutBtn = layoutBtn,
     namesCheck = namesCheck, pulseCheck = pulseCheck,
     clickCastCheck = clickCastCheck, hideCombatCheck = hideCombatCheck,
     hideRestingCheck = hideRestingCheck, hideTaxiCheck = hideTaxiCheck,
     hideMountedCheck = hideMountedCheck, sizeBox = sizeBox,
     spacingBox = spacingBox, minimapCheck = minimapCheck,
+    vendorRepairCheck = vendorRepairCheck,
+    vendorGuildCheck = vendorGuildCheck,
+    vendorSellCheck = vendorSellCheck,
   }
   -- (1.2.0) Settings labels wear body cream (SOP §§10/12):
   -- the checkbox texts and the value readout; the section
@@ -3156,7 +3262,9 @@ local function BuildPanel()
   -- the kit's pale-gold labels (§7).
   for _, k in ipairs({ "sound", "pulseCheck", "namesCheck",
       "clickCastCheck", "hideCombatCheck", "hideRestingCheck",
-      "hideTaxiCheck", "hideMountedCheck", "minimapCheck" }) do
+      "hideTaxiCheck", "hideMountedCheck", "minimapCheck",
+      "vendorRepairCheck", "vendorGuildCheck",
+      "vendorSellCheck" }) do
     local c = BRM._settingsControls[k]
     if c and c.Text and c.Text.SetTextColor then
       c.Text:SetTextColor(CREAM[1], CREAM[2], CREAM[3])
@@ -3216,6 +3324,12 @@ local function BuildPanel()
     e:SetScript("OnEditFocusGained", function(self)
       self:HighlightText()
     end)
+    -- Mouse-up re-highlight (SOP §9): the click that focuses
+    -- the field would otherwise clear the selection before
+    -- Ctrl+C (IGOLD 1.1.2-T live-proven fix).
+    e:SetScript("OnMouseUp", function(self)
+      self:HighlightText()
+    end)
     e:SetScript("OnEscapePressed", function(self)
       self:ClearFocus()
     end)
@@ -3225,6 +3339,14 @@ local function BuildPanel()
     e:SetScript("OnEditFocusLost", function(self)
       self:SetText(text)
       self:SetCursorPosition(0)
+    end)
+    -- Typing locked (family standard 2026-12-26): select and
+    -- copy only; any keystroke restores the address at once.
+    e:SetScript("OnTextChanged", function(self, userInput)
+      if userInput and self:GetText() ~= text then
+        self:SetText(text)
+        self:HighlightText()
+      end
     end)
     wideLabels[#wideLabels + 1] = e
     return e
@@ -3287,14 +3409,27 @@ local function BuildPanel()
       "what they cast, what they drop, and whether they " ..
       "run — from real fights, and banks it for your " ..
       "tooltips." },
+    { "Ideal Talent Comparison Helper (ITCH)",
+      "Shows you, in plain English, exactly what a talent " ..
+      "or Legacy build does — every effect, with real " ..
+      "numbers — and compares two builds side by side so " ..
+      "you can see what you would gain and what you would " ..
+      "lose." },
     { "Ideal Gold Overview, Live Display (IGOLD)",
-      "Your gold, day by day: today's net, yesterday, this " ..
+      "Goblin-grade accounting. Today's net, yesterday, this " ..
       "week and this month, every character's balance and " ..
       "the all-characters total." },
     { "Ideal One-Click Purveyor, Evaluator & Net (IOPEN)",
       "Shows whether the profession items in your bags are " ..
       "worth more disenchanted or sold — labelled prices on " ..
       "every bag tooltip, and one click to process them." },
+    { "Ideal Detailed Analysis & Threat Analyzer (IDATA)",
+      "Damage, threat and loot-roll meters, with threat on " ..
+      "every nameplate." },
+    { "Ideal Echoed Chat History, On Return (IECHO)",
+      "Restores your chat history in the chat window after a " ..
+      "reload or relog — in colour, with a gold divider " ..
+      "marking where restored lines end and live chat begins." },
   }
   for _, fam in ipairs(FAMILY) do
     local e = Creamify(MakeWrappedLabel(aboutChild,
@@ -3339,6 +3474,22 @@ local function BuildPanel()
   -- page scrolls and resets to its top on show, like
   -- About.
   local WHATS_NEW = {
+    { "1.4.0", "New: a Vendor panel at merchants — "
+      .. "optional auto-repair and grey-selling (both off "
+      .. "until you tick them in Settings), plus a restock "
+      .. "list for your item reminders. Greys sell in lots "
+      .. "of 12 so buyback always holds the last lot, and "
+      .. "holding Shift as you open a merchant skips the "
+      .. "visit. Also: the minimap, Titan and broker "
+      .. "tooltips and menus now match in colour. "
+      .. "Fix: the alert sound no longer repeats when "
+      .. "an alert flickers in combat. New: choose your "
+      .. "reminder bell in Settings — the dropdown next "
+      .. "to the sound tick previews each of the 24 bells. "
+      .. "Fix: guild-funds repair no longer needs a guild "
+      .. "bank visit first, and the Soulstone reminder no "
+      .. "longer mistakes a quest soulstone for yours."
+      .. " Also: right-clicking the minimap or Titan button now carries the auto-repair, auto-sell and guild-funds switches." },
     { "1.3.0", "New: a spell reminder now stays "
       .. "quiet while that spell is on cooldown, and "
       .. "comes back when the spell is ready — no more "
@@ -3387,11 +3538,6 @@ local function BuildPanel()
       .. "and a What's New page that starts at publish. "
       .. "The Firestone / Spellstone reminder now wears "
       .. "the icon of the stone its click will use." },
-    { "1.1.1", "Fix: clicking the Firestone / Spellstone "
-      .. "reminder no longer opens your character window "
-      .. "— on this client that was causing errors in the "
-      .. "game's own health text. The click still uses the "
-      .. "stone; open the window with C as usual." },
   }
   local wnScroll = MakePageScroll(content.whatsnew)
   BRM._whatsNewScroll = wnScroll
@@ -3416,6 +3562,14 @@ local function BuildPanel()
   return panel
 end
 
+-- Open the panel straight on the Settings tab (vendor
+-- button right click, Thaxtin 2026-12-26).
+function BRM.OpenSettings()
+  local p = BuildPanel()
+  if not p:IsShown() then BRM.ToggleOptions() end
+  ShowTab("settings")
+end
+
 function BRM.ToggleOptions()
   local p = BuildPanel()
   if p:IsShown() then
@@ -3432,7 +3586,9 @@ function BRM.ToggleOptions()
     -- The installer can now fail, at worst, silently — the panel
     -- always opens.
     local db = BRM.GlobalDB()
-    if db.panelW and db.panelH then p:SetSize(db.panelW, db.panelH) end
+    if db.panelW and db.panelH then
+      p:SetSize(db.panelW, math.max(716, db.panelH))
+    end
     LayoutPanel()
     p:Show()
     if panelUnderlay then panelUnderlay:Show() end
