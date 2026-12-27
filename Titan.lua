@@ -47,8 +47,8 @@ local function TitanTooltipText()
     end
   end
   lines[#lines + 1] = " "
-  lines[#lines + 1] = "Left click: toggle panel"
-  lines[#lines + 1] = "Right click: Options"
+  lines[#lines + 1] = "|cffb3b3b3Left click: toggle panel|r"
+  lines[#lines + 1] = "|cffb3b3b3Right click: Options|r"
   return table.concat(lines, "\n")
 end
 
@@ -68,11 +68,11 @@ end
 local function TitanPrepareMenu()
   local addTitle = _G.TitanPanelRightClickMenu_AddTitle
   if type(addTitle) == "function" then
-    pcall(addTitle, "Ideal Reminder System")
+    pcall(addTitle, "|cffffd200Ideal Reminder System|r")
   end
   local addCommand = _G.TitanPanelRightClickMenu_AddCommand
   if type(addCommand) == "function" then
-    pcall(addCommand, "Open Panel", TITAN_ID, function()
+    pcall(addCommand, "|cffebe6d6Open Panel|r", TITAN_ID, function()
       if BRM.ToggleOptions then BRM.ToggleOptions() end
     end)
   end
@@ -92,7 +92,7 @@ local function TitanPrepareMenu()
   if type(ddCreateInfo) == "function"
      and type(ddAddButton) == "function" then
     local info = ddCreateInfo()
-    info.text = "Sound"
+    info.text = "|cffebe6d6Sound|r"
     info.checked = BRM.GlobalDB().sound
     info.func = function()
       local gdb = BRM.GlobalDB()
@@ -102,7 +102,7 @@ local function TitanPrepareMenu()
     end
     pcall(ddAddButton, info)
     info = ddCreateInfo()
-    info.text = "Pulse"
+    info.text = "|cffebe6d6Pulse|r"
     info.checked = BRM.GlobalDB().pulseMissing
     info.func = function()
       local gdb = BRM.GlobalDB()
@@ -114,6 +114,40 @@ local function TitanPrepareMenu()
       if BRM.RefreshDisplay then BRM.RefreshDisplay() end
     end
     pcall(ddAddButton, info)
+    -- (1.4.0, Thaxtin 2026-12-27) Vendor toggles mirror
+    -- the minimap menu: same checkmark shape, same
+    -- VendorSetSetting writes. Restock panel-only.
+    local ddAddSeparator = _G.UIDropDownMenu_AddSeparator
+    if type(ddAddSeparator) == "function" then
+      pcall(ddAddSeparator)
+    end
+    for _, e in ipairs({
+      { "Auto-repair", "vendorAutoRepair" },
+      { "Auto-sell greys", "vendorAutoSell" },
+      { "Guild funds", "vendorGuildRepair" },
+    }) do
+      info = ddCreateInfo()
+      info.text = "|cffebe6d6" .. e[1] .. "|r"
+      info.checked = BRM.GlobalDB()[e[2]]
+      local key = e[2]
+      info.func = function()
+        local gdb = BRM.GlobalDB()
+        if BRM.VendorSetSetting then
+          BRM.VendorSetSetting(key, not gdb[key])
+        else
+          gdb[key] = not gdb[key]
+        end
+      end
+      pcall(ddAddButton, info)
+    end
+    -- Panel TOOLTIP strata level 100 vs DropDownList1
+    -- FULLSCREEN_DIALOG (sound-menu catch 2026-12-27):
+    -- raise the list above the panel.
+    local list = _G.DropDownList1
+    if list and list.SetFrameStrata then
+      pcall(list.SetFrameStrata, list, "TOOLTIP")
+      pcall(list.SetFrameLevel, list, 200)
+    end
   end
   -- (1.2.0-T fix, Thaxtin's live catch 2026-12-19: "not the
   -- default tp panel right click") With a prepare function
@@ -217,7 +251,7 @@ local function CreateTitanButton()
       -- (1.6.47) Mirror rule (2026-12-14): both button
       -- tooltips open with the short name + the .toc version
       -- (ver above is that same metadata read).
-      tooltipTitle = ver and ("IRS " .. ver) or "IRS",
+      tooltipTitle = "|cffffd200" .. (ver and ("IRS " .. ver) or "IRS") .. "|r",
       tooltipTextFunction = TitanTooltipText,
       buttonTextFunction = TitanButtonText,
       icon = "Interface\\AddOns\\IdealReminderSystem\\TitanWatch",
@@ -263,6 +297,15 @@ local function CreateTitanButton()
         pcall(TitanPanelButton_OnClick, self, button)
       end
     end)
+    -- (SOP section 27) Red T badge on the Titan icon,
+    -- T staging identity only.
+    if BRM.IsTestBuild and BRM.IsTestBuild() then
+      local badge = btn:CreateFontString(nil,
+        "OVERLAY", "GameFontNormalLarge")
+      badge:SetPoint("BOTTOMLEFT", btn,
+        "BOTTOMLEFT", 10, -2)
+      badge:SetText("|cffff0000T|r")
+    end
     titanButton = btn
     BRM._titanButton = btn
   end)
@@ -275,3 +318,45 @@ titanEv:SetScript("OnEvent", function()
   CreateTitanButton()
   BRM.RefreshTitan()
 end)
+
+-- (1.4.0) LibDataBroker feed: the same words/order/colours
+-- as the minimap and Titan tooltips, for broker bars.
+-- Guarded — no library, no feed, no error.
+local function CreateBrokerFeed()
+  -- Titan Panel already surfaces the button; a same-named
+  -- broker feed beside it makes Titan warn about a duplicate
+  -- plugin (live catch 2026-12-26). Feed only without Titan.
+  if _G.TitanPanelButton_UpdateButton then return end
+  if not _G.LibStub then return end
+  local ok, ldb = pcall(_G.LibStub, "LibDataBroker-1.1", true)
+  if not ok or not ldb or type(ldb.NewDataObject) ~= "function" then
+    return
+  end
+  local okObj, obj = pcall(ldb.NewDataObject, ldb,
+    "IdealReminderSystem", {
+      type = "data source",
+      text = "IRS: all quiet",
+      icon = "Interface\\Icons\\INV_Misc_PocketWatch_01",
+      OnClick = function(_, btn)
+        if btn == "LeftButton" and BRM.ToggleOptions then
+          BRM.ToggleOptions()
+        end
+      end,
+      OnTooltipShow = function(tt)
+        tt:AddLine("|cffffd200IRS "
+          .. (BRM.TocVersion and BRM.TocVersion()
+            or BRM.VERSION or "") .. "|r")
+        if BRM.ButtonTooltipInfoLines then
+          for _, line in ipairs(BRM.ButtonTooltipInfoLines()) do
+            tt:AddLine(line)
+          end
+        end
+        tt:AddLine(" ")
+        tt:AddLine("|cffb3b3b3Left click: toggle panel|r")
+      end,
+    })
+  if okObj and obj then BRM._brokerFeed = obj end
+end
+local brokerEv = CreateFrame("Frame")
+brokerEv:RegisterEvent("PLAYER_LOGIN")
+brokerEv:SetScript("OnEvent", CreateBrokerFeed)

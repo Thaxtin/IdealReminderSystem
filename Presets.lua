@@ -90,10 +90,7 @@
 BRM = BRM or {}
 BRM.NAME = "IdealReminderSystem"
 BRM.TITLE = "Ideal Reminder System"
--- (Test build: Jason's T marker, so a build out for live
--- testing can never be mistaken for the shipped build in
--- game; the marker drops for the shipping build.)
-BRM.VERSION = "1.3.0"
+BRM.VERSION = "1.4.0"
 -- (1.6.47) The what's-new one-liner for THIS build,
 -- mirrored at the top of the What's New list. (It was
 -- once printed in chat on the first login after an
@@ -102,9 +99,10 @@ BRM.VERSION = "1.3.0"
 -- where they live — rewritten every build, never
 -- accumulated here (the What's New list carries the
 -- recent history).
-BRM.WHATSNEW = "New: a spell reminder now stays "
-  .. "quiet while that spell is on cooldown, and "
-  .. "comes back when the spell is ready."
+BRM.WHATSNEW = "New: a Vendor panel at merchants — "
+  .. "optional auto-repair and grey-selling (both off "
+  .. "until you tick them in Settings), plus a restock "
+  .. "list for your item reminders."
 
 BRM.Presets = {
   -- ================= Universal (every class) =================
