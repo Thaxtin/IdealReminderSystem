@@ -90,7 +90,7 @@
 BRM = BRM or {}
 BRM.NAME = "IdealReminderSystem"
 BRM.TITLE = "Ideal Reminder System"
-BRM.VERSION = "1.4.0"
+BRM.VERSION = "1.5.0"
 -- (1.6.47) The what's-new one-liner for THIS build,
 -- mirrored at the top of the What's New list. (It was
 -- once printed in chat on the first login after an
@@ -99,10 +99,10 @@ BRM.VERSION = "1.4.0"
 -- where they live — rewritten every build, never
 -- accumulated here (the What's New list carries the
 -- recent history).
-BRM.WHATSNEW = "New: a Vendor panel at merchants — "
-  .. "optional auto-repair and grey-selling (both off "
-  .. "until you tick them in Settings), plus a restock "
-  .. "list for your item reminders."
+BRM.WHATSNEW = "New: Food and Drink reminders — at low "
+  .. "health or mana, out of combat, the icon shows plain "
+  .. "food or drink from your bags, weakest first so "
+  .. "looted food gets used up. Buff food is never touched."
 
 BRM.Presets = {
   -- ================= Universal (every class) =================
@@ -131,7 +131,7 @@ BRM.Presets = {
   -- the highest rank in the bags. `items` here is a best-first
   -- LADDER (first entry with a count > 0 wins), not a sum list.
   { key = "emg_potion", class = "ALL", kind = "emergency",
-    label = "Emergency: Healing Potion", threshold = 30,
+    label = "Emergency: Healing Potion", threshold = 30, default = false,
     -- Healing potions, best first. Forever moved this line from
     -- Alchemy to First Aid under NEW item IDs (foreverdiff, client
     -- 1.60.1): Major 54196 (1400 hp, lvl 45), Superior 54195 (800,
@@ -145,7 +145,7 @@ BRM.Presets = {
     items = { 54196, 13446, 54195, 3928, 54194, 1710, 54193, 929,
               54192, 858, 54191, 118 } },
   { key = "emg_healthstone", class = "ALL", kind = "emergency",
-    label = "Emergency: Healthstone", threshold = 30,
+    label = "Emergency: Healthstone", threshold = 30, default = false,
     -- Healthstones, best first — the same ladder the Warlock
     -- Healthstone count preset sums: Major 9421, Greater 5509,
     -- (plain) 5510, Lesser 5511, Minor 5512 (5512/5511/5509
@@ -175,9 +175,22 @@ BRM.Presets = {
   -- player's power type is not mana (rage/energy/focus
   -- characters never see it, in the list or as an alert).
   { key = "emg_manapotion", class = "ALL", kind = "emergency",
-    label = "Emergency: Mana Potion", threshold = 25,
+    label = "Emergency: Mana Potion", threshold = 25, default = false,
     resource = "mana",
     items = { 13444, 13443, 6149, 3827, 3385, 2455 } },
+  -- (1.5.0) Food/Drink defaults (Thaxtin, 2026-12-31): the
+  -- emergency shape, but the item is picked from the bags by
+  -- Core's food scan — plain (non-buff) only, conjured first,
+  -- weakest sufficient first so looted food/drink gets used
+  -- up instead of vendored. Pin a custom item on the row
+  -- (Food:/Drink: menu) to override Auto. Out of combat only;
+  -- hidden while already eating/drinking.
+  { key = "emg_food", class = "ALL", kind = "emergency",
+    label = "Food (low health)", threshold = 30, eat = "food", default = false,
+    iconItem = 4540 },
+  { key = "emg_drink", class = "ALL", kind = "emergency",
+    label = "Drink (low mana)", threshold = 25,
+    resource = "mana", eat = "drink", iconItem = 159, default = false },
 
   -- ================= Warrior =================
   { key = "war_battleshout", class = "WARRIOR", kind = "buff", label = "Battle Shout",

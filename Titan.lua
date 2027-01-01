@@ -13,10 +13,15 @@ local TITAN_ID = "IdealReminderSystem"
 local titanButton = nil
 
 local function ActiveAlerts()
+  -- Gated (sealed-resource) alerts excluded: Lua cannot know
+  -- whether the game is showing them (1.5.0 desk4).
+  local out = {}
   if BRM.Engine and BRM.Engine.alerts then
-    return BRM.Engine.alerts
+    for _, a in ipairs(BRM.Engine.alerts) do
+      if not a.gate then out[#out + 1] = a end
+    end
   end
-  return {}
+  return out
 end
 
 local function TitanButtonText()
@@ -122,6 +127,7 @@ local function TitanPrepareMenu()
       pcall(ddAddSeparator)
     end
     for _, e in ipairs({
+      { "Show vendor panel", "vendorShowPanel" },
       { "Auto-repair", "vendorAutoRepair" },
       { "Auto-sell greys", "vendorAutoSell" },
       { "Guild funds", "vendorGuildRepair" },
@@ -295,6 +301,14 @@ local function CreateTitanButton()
       end
       if type(TitanPanelButton_OnClick) == "function" then
         pcall(TitanPanelButton_OnClick, self, button)
+      end
+      -- No timeout (live catch 2026-12-31): Titan's handler
+      -- has opened the menu synchronously above; stop
+      -- Blizzard counting so it stays until click/Escape.
+      -- Copied route: IDATA Broker.lua:428 WatchMenu after
+      -- Titan toggle; watcher itself Minimap.lua.
+      if button == "RightButton" and BRM.WatchDropDownMenu then
+        BRM.WatchDropDownMenu()
       end
     end)
     -- (SOP section 27) Red T badge on the Titan icon,

@@ -1,5 +1,31 @@
 # Ideal Reminder System — Changelog
 
+## 1.5.0
+New: Food and Drink reminders — at low health or
+mana, out of combat, the icon shows plain food or
+drink from your bags, weakest first so looted food
+gets used up instead of vendored. Buff food is never
+touched, conjured goes first, and the Food:/Drink:
+menu on each row pins your own choice. Honest note:
+the game seals health and mana, so these icons —
+like the healing potion, mana potion and Healthstone
+reminders — can remind but cannot be clicked. All five
+sit in their own EMERGENCY — REMINDER ONLY section at
+the bottom of the Reminders tab, off by default
+(existing characters are switched off once); tick a
+row to opt in. On the bar they grow perpendicular off
+its end, apart from the clickable icons.
+Also: the Well Fed reminder now shows your actual
+buff food's icon; the cheese only appears when you
+carry none.
+Also: the vendor panel can be hidden entirely —
+untick Show vendor panel in Settings (or on the
+minimap/Titan right-click menus). Auto-repair and
+grey-selling still run, just without the panel.
+Fix: the minimap and Titan right-click menus no
+longer time out — they stay until you click or
+press Escape.
+
 ## 1.4.0
 New: a Vendor panel at merchants — optional
 auto-repair and grey-selling (both off until you tick
