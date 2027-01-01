@@ -9,6 +9,58 @@ local BRM = BRM
 
 local button, dragging, dragMoved = nil, false, false
 
+-- Menu timeout (live catch 2026-12-31, Titan + minimap):
+-- Blizzard's dropdown lists count themselves out — stock
+-- OnLeave starts showTimer, OnUpdate fades then hides —
+-- so a right-click menu vanished while Thaxtin was still
+-- reading it. IRS ran no watcher, unlike the family.
+-- Copied: StopMenuCounting + WatchMenu tick from IMOB
+-- IdealMonsterObservationBank.lua:3658-3709 / IDATA
+-- Broker.lua:153-224 (UIDropDownMenu_StopCounting +
+-- clear isCounting/showTimer on every shown list, levels
+-- 1-3, alpha pinned 1, 0.1s tick). Deliberate difference:
+-- no mouse-gone close — the menu stays until a click or
+-- Escape closes it; the watcher only stops the counting
+-- and retires once no list is shown.
+local menuWatcher = nil
+local function StopMenuCounting(list)
+  if type(_G.UIDropDownMenu_StopCounting) == "function" then
+    pcall(_G.UIDropDownMenu_StopCounting, list)
+  end
+  list.isCounting = nil
+  list.showTimer = nil
+end
+function BRM.WatchDropDownMenu()
+  for level = 1, 3 do
+    local list = _G["DropDownList" .. level]
+    if list and list.IsShown and list:IsShown() then
+      StopMenuCounting(list)
+      if list.SetAlpha then list:SetAlpha(1) end
+    end
+  end
+  if not menuWatcher then
+    menuWatcher = CreateFrame("Frame")
+    local acc = 0
+    menuWatcher:SetScript("OnUpdate", function(self, elapsed)
+      acc = acc + (elapsed or 0)
+      if acc < 0.1 then return end
+      acc = 0
+      local anyShown = false
+      for level = 1, 3 do
+        local list = _G["DropDownList" .. level]
+        if list and list.IsShown and list:IsShown() then
+          anyShown = true
+          StopMenuCounting(list)
+          if list.SetAlpha then list:SetAlpha(1) end
+        end
+      end
+      if not anyShown then self:Hide() end
+    end)
+    BRM._menuWatcher = menuWatcher
+  end
+  menuWatcher:Show()
+end
+
 local function UpdatePosition()
   if not button then return end
   local angle = math.rad(BRM.GlobalDB().minimapAngle or 200)
@@ -204,6 +256,7 @@ local function MakeButton()
         -- panel-only (per-visit action, not a switch).
         if ddAddSeparator then ddAddSeparator() end
         for _, e in ipairs({
+          { "Show vendor panel", "vendorShowPanel" },
           { "Auto-repair", "vendorAutoRepair" },
           { "Auto-sell greys", "vendorAutoSell" },
           { "Guild funds", "vendorGuildRepair" },
@@ -233,6 +286,8 @@ local function MakeButton()
       pcall(list.SetFrameStrata, list, "TOOLTIP")
       pcall(list.SetFrameLevel, list, 200)
     end
+    -- No timeout: stop Blizzard counting (above).
+    BRM.WatchDropDownMenu()
   end
   BRM._minimapMenuToggle = ToggleMinimapMenu
 

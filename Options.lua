@@ -437,16 +437,25 @@ end
 -- "Any of:" lists that wrapped through the rows below.
 local function SubTextFor(rem)
   if rem.kind == "emergency" then
+    -- (1.5.0) Honest note (Thaxtin, 2026-12-31): the game
+    -- seals health/mana, so emergency icons remind only —
+    -- they cannot be clicked. Say so on the row.
+    if rem.eat == "food" then
+      return "Reminder only: game won't allow click."
+    end
+    if rem.eat == "drink" then
+      return "Reminder only: game won't allow click."
+    end
     if rem.key == "emg_healthstone" then
-      return "Pops up at the health % — click uses your best "
-        .. "Healthstone."
+      return "Reminder only: game seals health, icon can't "
+        .. "be clicked."
     end
     if rem.resource == "mana" then
-      return "Pops up at the mana % — click drinks your best "
-        .. "mana potion."
+      return "Reminder only: game seals mana, icon can't "
+        .. "be clicked."
     end
-    return "Pops up at the health % — click drinks your best "
-      .. "healing potion."
+    return "Reminder only: game seals health, icon can't "
+      .. "be clicked."
   end
   if rem.key == "wellfed" then
     -- The Food button sits on this very line and names
@@ -537,14 +546,35 @@ local OpenFoodMenu, CloseFoodMenu
 local remList
 local cdSkipWarned -- items already told CD is unavailable
 local function RenderReminders()
-  remList.data = BRM.GetEffectiveReminders()
+  -- (1.5.0 desk6, Thaxtin) Emergency reminders live in
+  -- their own section at the BOTTOM of the list, under a
+  -- header row carrying the game-limitations note: they
+  -- remind only, the game seals health/mana so the icons
+  -- cannot be clicked. Non-emergency order is untouched;
+  -- customs (never emergency kind) stay above the header.
+  do
+    local main, emerg = {}, {}
+    for _, rem in ipairs(BRM.GetEffectiveReminders()) do
+      if rem.kind == "emergency" then
+        emerg[#emerg + 1] = rem
+      else
+        main[#main + 1] = rem
+      end
+    end
+    if #emerg > 0 then
+      main[#main + 1] = { isEmergencyHeader = true }
+      for _, rem in ipairs(emerg) do main[#main + 1] = rem end
+    end
+    remList.data = main
+  end
   -- Live status per reminder key, from the same Engine evaluation
   -- the display bar uses (Fault 6). Repainted on the panel's normal
   -- refresh and whenever Core reports new alerts (OnAlertsChanged).
   local statusByKey, alertByKey = {}, {}
   if BRM.Engine and BRM.Engine.alerts then
     for _, a in ipairs(BRM.Engine.alerts) do
-      if a.rem and a.rem.key then
+      -- Gated alerts: game decides visibility, row stays quiet.
+      if a.rem and a.rem.key and not a.gate then
         statusByKey[a.rem.key] = a.state
         alertByKey[a.rem.key] = a
       end
@@ -649,7 +679,46 @@ local function RenderReminders()
       row.sep:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
       row.sep:SetHeight(1)
       row.sep:SetColorTexture(0.85, 0.65, 0.25, 0.5)
+      -- (1.5.0 desk6) Emergency section header widgets,
+      -- copied from MakeSectionHeader (Options.lua:118):
+      -- gold diamond, gold title, hairline rule — plus the
+      -- game-limitations note under the title.
+      row.emgDiamond = row:CreateTexture(nil, "ARTWORK")
+      row.emgDiamond:SetSize(7, 7)
+      row.emgDiamond:SetPoint("TOPLEFT", row, "TOPLEFT", 3, -9)
+      row.emgDiamond:SetColorTexture(HOUSE_EDGE[1],
+        HOUSE_EDGE[2], HOUSE_EDGE[3], 1)
+      row.emgDiamond:SetRotation(math.pi / 4)
+      row.emgTitle = MakeLabel(row,
+        "EMERGENCY \226\128\148 REMINDER ONLY", 16, -4)
+      row.emgTitle:SetTextColor(1, 0.82, 0.35)
+      row.emgRule = row:CreateTexture(nil, "ARTWORK")
+      row.emgRule:SetSize(210, 1)
+      row.emgRule:SetPoint("TOPLEFT", row, "TOPLEFT", 292, -10)
+      row.emgRule:SetColorTexture(HOUSE_EDGE[1],
+        HOUSE_EDGE[2], HOUSE_EDGE[3], 0.35)
+      row.emgNote = MakeLabel(row,
+        "Game seals health/mana: icons remind, can't be clicked.",
+        16, -26, "GameFontNormalSmall")
+      row.emgNote:SetTextColor(0.72, 0.72, 0.72)
     end
+    if rem.isEmergencyHeader then
+      for _, w in ipairs({ row.check, row.tex, row.label,
+          row.warnLabel, row.warnBox, row.minLabel,
+          row.minBox, row.scopeBtn, row.modeBtn, row.delBtn,
+          row.sub, row.pill, row.foodBtn, row.status,
+          row.trimCheck, row.maxLabel, row.maxBox,
+          row.linkBtn, row.summonCheck }) do
+        w:Hide()
+      end
+      row.emgDiamond:Show(); row.emgTitle:Show()
+      row.emgRule:Show(); row.emgNote:Show()
+      return
+    end
+    row.emgDiamond:Hide(); row.emgTitle:Hide()
+    row.emgRule:Hide(); row.emgNote:Hide()
+    row.check:Show(); row.tex:Show(); row.label:Show()
+    row.sub:Show(); row.status:Show()
     row.tex:SetTexture(RowIconFor(rem))
     local cdb = BRM.CharDB()
     row.check:SetChecked(rem.enabled)
@@ -676,7 +745,7 @@ local function RenderReminders()
     local canPill = not rem.isCustom
       and (rem.kind == "buff" or rem.kind == "partybuff")
       and rem.castList and #rem.castList > 1
-    local canFood = rem.key == "wellfed" and not rem.isCustom
+    local canFood = (rem.key == "wellfed" or rem.eat) and not rem.isCustom
     -- (1.6.36) The trim row shares its sub line with the
     -- trim controls, so it takes the narrow width too.
     local canTrimRow = rem.canTrim == true and not rem.isCustom
@@ -1031,7 +1100,10 @@ local function RenderReminders()
     if canFood then
       local pinName = nil
       if rem.pinFood then
-        for _, f in ipairs(BRM.GetFoodChoices()) do
+        local src = rem.eat == "drink" and BRM.GetDrinkChoices()
+          or rem.eat == "food" and BRM.GetPlainFoodChoices()
+          or BRM.GetFoodChoices()
+        for _, f in ipairs(src) do
           if f.itemId == rem.pinFood then pinName = f.name break end
         end
         if not pinName then
@@ -1039,7 +1111,7 @@ local function RenderReminders()
             or ("Item " .. rem.pinFood)
         end
       end
-      row.foodBtn:SetText("Food: " .. (pinName or "Auto"))
+      row.foodBtn:SetText((rem.eat == "drink" and "Drink: " or "Food: ") .. (pinName or "Auto"))
       row.foodBtn:SetScript("OnClick", function()
         OpenFoodMenu(row.foodBtn, rem)
       end)
@@ -1155,8 +1227,12 @@ OpenFoodMenu = function(anchorBtn, rem)
   end
   BRM.RefreshFood() -- the menu reflects the bags at open time
   foodMenuFor = rem.key
-  local choices = { { itemId = nil, label = "Auto (best food)" } }
-  for _, f in ipairs(BRM.GetFoodChoices()) do
+  local choices = { { itemId = nil, label = rem.eat
+      and "Auto (weakest first)" or "Auto (best food)" } }
+  local src = rem.eat == "drink" and BRM.GetDrinkChoices()
+    or rem.eat == "food" and BRM.GetPlainFoodChoices()
+    or BRM.GetFoodChoices()
+  for _, f in ipairs(src) do
     choices[#choices + 1] = {
       itemId = f.itemId, icon = f.icon,
       -- (1.6.2) Tier-1 entries are tagged so Jason can see which
@@ -2515,17 +2591,19 @@ local function BuildPanel()
   -- banner moved the content area down 24, and the extra 24
   -- here hands that space straight back, so the content
   -- frames keep the exact size they have always had.
-  -- (1.4.0) Default height 584 → 716: the Settings VENDOR
-  -- section ran past the panel's bottom border (live catch
-  -- 2026-12-26, text outside the frame). Settings content
-  -- ends at -574 from the content top; 716 puts the footer
+  -- (1.4.0) Default height 584 → 716, then (1.5.0)
+  -- 716 → 744 for the Show vendor panel tick: the Settings
+  -- VENDOR section ran past the panel's bottom border (live
+  -- catch 2026-12-26, text outside the frame). Settings
+  -- content ends at -602 from the content top; 744 puts
+  -- the footer
   -- band clear below it. Saved heights clamp to the same
   -- floor so an older saved size cannot re-spill.
-  panel:SetSize(580, 716)
+  panel:SetSize(580, 744)
   local gdbSize = BRM.GlobalDB()
   if gdbSize.panelW and gdbSize.panelH then
     panel:SetSize(gdbSize.panelW,
-      math.max(716, gdbSize.panelH))
+      math.max(744, gdbSize.panelH))
   end
   panel:SetPoint("CENTER")
   panel:SetBackdrop({
@@ -2640,9 +2718,9 @@ local function BuildPanel()
   -- five reminder rows; it can only grow from the default.
   if panel.SetResizable then panel:SetResizable(true) end
   if panel.SetResizeBounds then
-    panel:SetResizeBounds(580, 716, 1200, 1000)
+    panel:SetResizeBounds(580, 744, 1200, 1000)
   elseif panel.SetMinResize then
-    panel:SetMinResize(580, 716)
+    panel:SetMinResize(580, 744)
     if panel.SetMaxResize then panel:SetMaxResize(1200, 1000) end
   end
   panel:SetScript("OnSizeChanged", function() LayoutPanel() end)
@@ -3224,27 +3302,36 @@ local function BuildPanel()
   -- (1.4.0) Vendor section: both chores default OFF;
   -- guild funds is a sub-tick under auto-repair.
   MakeSectionHeader(content.settings, "VENDOR", -448)
+  -- (1.5.0, CurseForge request) Hide the vendor panel
+  -- entirely; chores below still run, chat lines still
+  -- confirm. Same VendorSetSetting write as the menus.
+  local vendorShowCheck = MakeCheck(content.settings,
+    "Show vendor panel", 16, -474,
+    function(v) if BRM.VendorSetSetting then
+      BRM.VendorSetSetting("vendorShowPanel", v)
+    else BRM.GlobalDB().vendorShowPanel = v end end)
+  vendorShowCheck:SetChecked(gdb.vendorShowPanel)
   local vendorRepairCheck = MakeCheck(content.settings,
-    "Repair automatically at a merchant", 16, -474,
+    "Repair automatically at a merchant", 16, -502,
     function(v) if BRM.VendorSetSetting then
       BRM.VendorSetSetting("vendorAutoRepair", v)
     else BRM.GlobalDB().vendorAutoRepair = v end end)
   vendorRepairCheck:SetChecked(gdb.vendorAutoRepair)
   local vendorGuildCheck = MakeCheck(content.settings,
     "Use guild funds first (when the guild allows it)",
-    40, -502,
+    40, -530,
     function(v) BRM.GlobalDB().vendorGuildRepair = v
       if BRM.VendorRefresh then BRM.VendorRefresh() end end)
   vendorGuildCheck:SetChecked(gdb.vendorGuildRepair)
   local vendorSellCheck = MakeCheck(content.settings,
-    "Sell grey items automatically (lots of 12)", 16, -530,
+    "Sell grey items automatically (lots of 12)", 16, -558,
     function(v) if BRM.VendorSetSetting then
       BRM.VendorSetSetting("vendorAutoSell", v)
     else BRM.GlobalDB().vendorAutoSell = v end end)
   vendorSellCheck:SetChecked(gdb.vendorAutoSell)
   Creamify(MakeLabel(content.settings,
     "Hold Shift as you open a merchant to skip a visit.",
-    16, -562, "GameFontNormalSmall"))
+    16, -590, "GameFontNormalSmall"))
   BRM._settingsControls = {
     sound = soundCheck, soundBtn = soundBtn, scaleText = scaleText, layoutBtn = layoutBtn,
     namesCheck = namesCheck, pulseCheck = pulseCheck,
@@ -3252,6 +3339,7 @@ local function BuildPanel()
     hideRestingCheck = hideRestingCheck, hideTaxiCheck = hideTaxiCheck,
     hideMountedCheck = hideMountedCheck, sizeBox = sizeBox,
     spacingBox = spacingBox, minimapCheck = minimapCheck,
+    vendorShowCheck = vendorShowCheck,
     vendorRepairCheck = vendorRepairCheck,
     vendorGuildCheck = vendorGuildCheck,
     vendorSellCheck = vendorSellCheck,
@@ -3263,7 +3351,8 @@ local function BuildPanel()
   for _, k in ipairs({ "sound", "pulseCheck", "namesCheck",
       "clickCastCheck", "hideCombatCheck", "hideRestingCheck",
       "hideTaxiCheck", "hideMountedCheck", "minimapCheck",
-      "vendorRepairCheck", "vendorGuildCheck",
+      "vendorShowCheck", "vendorRepairCheck",
+      "vendorGuildCheck",
       "vendorSellCheck" }) do
     local c = BRM._settingsControls[k]
     if c and c.Text and c.Text.SetTextColor then
@@ -3314,10 +3403,21 @@ local function BuildPanel()
   -- fact, not an input.
   local function MakeCopyField(parent, text, x, y)
     local e = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
-    e:SetSize(INNER_W, 20)
+    -- 22 tall (was 20): at 20 the backdrop's top hairline
+    -- clipped away live (2026-12-31 walkthrough) while the
+    -- other three edges showed. The explicit top rule below
+    -- is belt-and-braces so the full gold box always reads.
+    e:SetSize(INNER_W, 22)
     e:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
     e:SetAutoFocus(false)
     StyleEditBox(e)
+    local topRule = e:CreateTexture(nil, "OVERLAY")
+    topRule:SetHeight(1)
+    topRule:SetPoint("TOPLEFT", e, "TOPLEFT", 0, 0)
+    topRule:SetPoint("TOPRIGHT", e, "TOPRIGHT", 0, 0)
+    topRule:SetColorTexture(HOUSE_EDGE[1], HOUSE_EDGE[2],
+      HOUSE_EDGE[3], 1)
+    e._topRule = topRule
     e:SetTextColor(1, 0.87, 0.60)
     e:SetText(text)
     e:SetCursorPosition(0)
@@ -3377,11 +3477,11 @@ local function BuildPanel()
     16, flowY, INNER_W, "GameFontNormal"))
   wideLabels[#wideLabels + 1] = abPointerCF
   aboutBody[#aboutBody + 1] = abPointerCF
-  flowY = flowY - flowH(abPointerCF, 36) - 6
+  flowY = flowY - flowH(abPointerCF, 36) - 8
   local abAddrCF = MakeCopyField(aboutChild,
     "https://www.curseforge.com/wow/addons/ideal-reminder-system",
     16, flowY)
-  flowY = flowY - 20 - 14
+  flowY = flowY - 22 - 14
   local abLicense = Creamify(MakeLabel(aboutChild,
     "MIT License — Copyright (c) 2026 Thaxtin",
     16, flowY, "GameFontNormal"))
@@ -3389,11 +3489,11 @@ local function BuildPanel()
   flowY = flowY - 26 - 12
   Landmarkify(MakeLabel(aboutChild, "Other Ideal addons:", 16, flowY,
     "GameFontNormal"))
-  flowY = flowY - 24
+  flowY = flowY - 26
   local abAddrAuthor = MakeCopyField(aboutChild,
     "https://www.curseforge.com/members/IdealThaxtin",
     16, flowY)
-  flowY = flowY - 20 - 14
+  flowY = flowY - 22 - 14
   -- The family section (SOP §9 canonical lines verbatim,
   -- master order): PUBLISHED addons only, never IRS
   -- itself. Each entry's name wears landmark gold
@@ -3474,6 +3574,30 @@ local function BuildPanel()
   -- page scrolls and resets to its top on show, like
   -- About.
   local WHATS_NEW = {
+    { "1.5.0", "New: Food and Drink reminders — at low "
+      .. "health or mana, out of combat, the icon shows "
+      .. "plain food or drink from your bags, weakest first so "
+      .. "looted food gets used up instead of vendored. "
+      .. "Buff food is never touched, conjured goes first, "
+      .. "and the Food:/Drink: menu on each row pins your "
+      .. "own choice. Honest note: the game seals health "
+      .. "and mana, so these icons — like the healing "
+      .. "potion, mana potion and Healthstone reminders — "
+      .. "can remind but cannot be clicked. All five sit "
+      .. "in their own EMERGENCY — REMINDER ONLY section "
+      .. "at the bottom of the Reminders tab, off by "
+      .. "default; tick a row to opt in. On the bar they "
+      .. "grow sideways off its end, apart from the "
+      .. "clickable icons. Also: the Well "
+      .. "Fed reminder now "
+      .. "shows your actual buff food's icon; the cheese "
+      .. "only appears when you carry none. Also: the "
+      .. "vendor panel can be hidden entirely — untick "
+      .. "Show vendor panel in Settings (or on the "
+      .. "right-click menus); auto-repair and grey-selling "
+      .. "still run, just without the panel. Fix: the "
+      .. "right-click menus no longer time out — they "
+      .. "stay until you click or press Escape." },
     { "1.4.0", "New: a Vendor panel at merchants — "
       .. "optional auto-repair and grey-selling (both off "
       .. "until you tick them in Settings), plus a restock "
@@ -3520,24 +3644,6 @@ local function BuildPanel()
       .. "Also: the Titan bar button's right-click menu "
       .. "now carries the Sound and Pulse switches too, "
       .. "same as the minimap menu." },
-    { "1.2.0", "New: the Warlock pet reminder can "
-      .. "re-summon your demon — after IRS has seen you "
-      .. "summon one, clicking the reminder casts that "
-      .. "same summon again when your pet is gone. "
-      .. "The Soulstone reminder now works solo, and "
-      .. "only the buff itself counts as coverage — a "
-      .. "stone in your bags is the click's tool, not "
-      .. "coverage. "
-      .. "Also: right-clicking the Titan bar button now "
-      .. "opens its menu, the minimap button has a "
-      .. "right-click menu of its own (open the panel, "
-      .. "sound and pulse ticks), and the panel wears "
-      .. "the family basics — the house X close, cream "
-      .. "reading text with gold landmarks, a scrolling "
-      .. "About page naming the published Ideal addons, "
-      .. "and a What's New page that starts at publish. "
-      .. "The Firestone / Spellstone reminder now wears "
-      .. "the icon of the stone its click will use." },
   }
   local wnScroll = MakePageScroll(content.whatsnew)
   BRM._whatsNewScroll = wnScroll
@@ -3587,7 +3693,7 @@ function BRM.ToggleOptions()
     -- always opens.
     local db = BRM.GlobalDB()
     if db.panelW and db.panelH then
-      p:SetSize(db.panelW, math.max(716, db.panelH))
+      p:SetSize(db.panelW, math.max(744, db.panelH))
     end
     LayoutPanel()
     p:Show()

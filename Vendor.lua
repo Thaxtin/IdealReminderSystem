@@ -453,6 +453,9 @@ function BRM.VendorSetSetting(key, value)
     if sc.vendorGuildCheck then
       sc.vendorGuildCheck:SetChecked(gdb.vendorGuildRepair)
     end
+    if sc.vendorShowCheck then
+      sc.vendorShowCheck:SetChecked(gdb.vendorShowPanel)
+    end
   end
   if value and merchantOpen and not visitSkipped
       and GetTime() >= busyUntil then
@@ -614,7 +617,10 @@ end
 
 ApplyCollapse = function()
   if not panel or not strip then return end
-  if not merchantOpen then
+  -- Hidden panel (1.5.0): neither panel nor strip shows;
+  -- DoChores never consults this — chores run regardless.
+  if not merchantOpen
+      or BRM.GlobalDB().vendorShowPanel == false then
     panel:Hide(); strip:Hide()
   elseif manualCollapse
       or (Collapsed() and not forceExpand) then

@@ -116,6 +116,28 @@ local function SanitizeCharDB(db)
   -- = true }. Forever re-IDs some buffs, so a genuine aura can
   -- carry an ID outside a preset's classic set; learned IDs join
   -- that reminder's accepted set on later evaluations.
+  -- (1.5.0) Emergency reminders default OFF (Thaxtin,
+  -- 2026-12-31): Forever seals health/mana, so these icons
+  -- can remind but never be clicked (probe-proven; every
+  -- peer hits the same wall). Opt-in ticks only. One-time
+  -- migration flips the five OFF for existing characters
+  -- (they never worked sealed); later opt-ins stick.
+  if db.emergencyOptInApplied ~= true then
+    for _, key in ipairs({ "emg_food", "emg_drink",
+        "emg_potion", "emg_healthstone", "emg_manapotion" }) do
+      db.overrides[key] = db.overrides[key] or {}
+      db.overrides[key].enabled = false
+    end
+    db.emergencyOptInApplied = true
+    db.emergencyManaOptInApplied = true
+  elseif db.emergencyManaOptInApplied ~= true then
+    -- (desk6) Mana potion joined after the first migration
+    -- already ran on test characters: flip it OFF once too.
+    db.overrides.emg_manapotion =
+      db.overrides.emg_manapotion or {}
+    db.overrides.emg_manapotion.enabled = false
+    db.emergencyManaOptInApplied = true
+  end
   if type(db.learnedIDs) ~= "table" then db.learnedIDs = {} end
   for k, v in pairs(db.learnedIDs) do
     if type(v) ~= "table" then
@@ -196,6 +218,14 @@ local function SanitizeGlobalDB(db)
   -- expanded out of the box.
   if type(db.vendorPanelCollapsed) ~= "boolean" then
     db.vendorPanelCollapsed = false
+  end
+  -- Show vendor panel (1.5.0, CurseForge request,
+  -- Thaxtin 2026-12-31): shown by default; unticking
+  -- hides the panel (and its collapsed strip) at a
+  -- merchant entirely. Chores still run — hiding the
+  -- panel never switches a chore off.
+  if type(db.vendorShowPanel) ~= "boolean" then
+    db.vendorShowPanel = true
   end
   -- Options panel size (1.5.0, Feature 1): persisted across
   -- sessions, restored on open; nil = the default 580x560.
@@ -554,7 +584,12 @@ end
 -- the overflow counted. The click lines are each
 -- button's own and live with the buttons.
 function BRM.ButtonTooltipInfoLines()
-  local alerts = (BRM.Engine and BRM.Engine.alerts) or {}
+  -- Gated (sealed-resource) alerts are excluded: the game may
+  -- or may not be showing them; Lua cannot know (desk4).
+  local alerts = {}
+  for _, a in ipairs((BRM.Engine and BRM.Engine.alerts) or {}) do
+    if not a.gate then alerts[#alerts + 1] = a end
+  end
   local lines = {}
   -- (1.4.0) Colour identity: colours are EMBEDDED in the
   -- shared lines (information cream), never added per
@@ -792,7 +827,11 @@ local Engine = {
   emergencyCache = {},        -- [reminderKey] = { itemId=, name=, icon=, count= } best ladder item in bags (1.6.0)
   useItemCache = {},          -- [reminderKey] = carried granting item for useItem buff presets (1.6.2)
   foodList = nil,             -- distinct Fooddrink items in bags, best first (1.6.0)
-  foodTier = {},              -- [itemID] = 1 | 2 | false (excluded); session cache of tooltip classifications (1.6.2)
+  foodTier = {},              -- [itemID] tier cache
+  foodInfo = {},              -- [itemID] = {health=, mana=} restore amounts (1.5.0)
+  drinkList = nil,            -- plain drinks in bags (1.5.0)
+  plainFoodList = nil,        -- plain foods in bags (1.5.0)
+  _foodTierUnused = {},              -- [itemID] = 1 | 2 | false (excluded); session cache of tooltip classifications (1.6.2)
   petFoodDiet = {},           -- [itemID] = diet name | false; session cache of pet-food diet lines (1.6.11)
   petFoodDietSig = nil,       -- signature of the diet set petFoodDiet was built against; a new pet clears it (1.6.11)
   petFoodSuggestion = nil,    -- best carried food the current pet eats, resolved with the bag slice (1.6.11)
@@ -1761,18 +1800,28 @@ local function TipReadOK(lines)
 end
 
 local function TierFromLines(lines)
-  local wellFed, restoresHealth = false, false
+  local wellFed, restoresHealth, restoresMana = false, false, false
+  local healthAmt, manaAmt = 0, 0
   for _, txt in ipairs(lines) do
     local low = txt:lower()
     if low:find("well fed", 1, true) then wellFed = true end
-    if low:find("restores", 1, true)
-       and low:find("health", 1, true) then
-      restoresHealth = true
+    if low:find("restores", 1, true) then
+      local amt = tonumber(low:match("restores%s+([%d,]+)"))
+      if amt then amt = tonumber((tostring(amt):gsub(",", ""))) or 0 end
+      if low:find("health", 1, true) then
+        restoresHealth = true
+        if amt and amt > healthAmt then healthAmt = amt end
+      end
+      if low:find("mana", 1, true) then
+        restoresMana = true
+        if amt and amt > manaAmt then manaAmt = amt end
+      end
     end
   end
-  if wellFed then return 1 end
-  if restoresHealth then return 2 end
-  return nil
+  if wellFed then return 1, healthAmt, manaAmt end
+  if restoresHealth then return 2, healthAmt, manaAmt end
+  if restoresMana then return 3, healthAmt, manaAmt end
+  return nil, healthAmt, manaAmt
 end
 
 -- (1.2.1) A read that found no tier is only a VERDICT
@@ -1822,7 +1871,9 @@ local function FoodTierFor(itemID, bag, slot)
       if okS then
         local lines = ScanTipLines()
         if TipReadOK(lines) then
-          tier = TierFromLines(lines)
+          local hA, mA
+          tier, hA, mA = TierFromLines(lines)
+          if tier then Engine.foodInfo[itemID] = { health = hA or 0, mana = mA or 0 } end
           -- (1.2.1) A tier found always counts as read;
           -- a nil tier counts only when the Use block
           -- was in the lines (LinesCarryUse above).
@@ -1844,7 +1895,8 @@ local function FoodTierFor(itemID, bag, slot)
             -- Use block present — and a complete bag
             -- read's verdict (read already true) stands
             -- whatever this read shows.
-            local t2 = TierFromLines(lines)
+            local t2, hA2, mA2 = TierFromLines(lines)
+            if t2 then Engine.foodInfo[itemID] = { health = hA2 or 0, mana = mA2 or 0 } end
             if t2 ~= nil then
               tier = t2
               read = true
@@ -1884,12 +1936,16 @@ local function ScanFoods()
           local tier = FoodTierFor(info.itemID, bag, slot)
           if tier then
             local minLevel, itemLevel = ItemLevels(info.itemID)
+            local nm = info.itemName or SafeItemName(info.itemID)
+              or ("Item " .. info.itemID)
+            local fi = Engine.foodInfo[info.itemID] or {}
             e = {
-              itemId = info.itemID,
-              name = info.itemName or SafeItemName(info.itemID)
-                or ("Item " .. info.itemID),
+              itemId = info.itemID, name = nm,
               icon = info.iconFileID, count = 0, tier = tier,
               minLevel = minLevel, itemLevel = itemLevel,
+              restoreHealth = fi.health or 0,
+              restoreMana = fi.mana or 0,
+              conjured = nm:sub(1, 9) == "Conjured ",
             }
             out[#out + 1] = e
           else
@@ -1917,7 +1973,67 @@ end
 
 local function RefreshFood()
   Engine.foodList = ScanFoods()
+  Engine.plainFoodList, Engine.drinkList = {}, {}
+  for _, f in ipairs(Engine.foodList) do
+    if f.tier == 2 then
+      Engine.plainFoodList[#Engine.plainFoodList + 1] = f
+      if (f.restoreMana or 0) > 0 then
+        Engine.drinkList[#Engine.drinkList + 1] = f
+      end
+    elseif f.tier == 3 then
+      Engine.drinkList[#Engine.drinkList + 1] = f
+    end
+  end
 end
+function BRM.GetPlainFoodChoices()
+  if not Engine.foodList then RefreshFood() end
+  return Engine.plainFoodList or {}
+end
+function BRM.GetDrinkChoices()
+  if not Engine.foodList then RefreshFood() end
+  return Engine.drinkList or {}
+end
+-- (1.5.0) Weakest-sufficient pick: conjured group first, then
+-- carried; inside a group the weakest item that covers the
+-- missing amount, else the strongest. Unknown restore (0)
+-- ranks by required level as its strength proxy.
+local function PickEatDrink(rem, missing)
+  if rem.pinFood and C_Item and C_Item.GetItemCount then
+    local ok, n = pcall(C_Item.GetItemCount, rem.pinFood, false)
+    if ok and type(n) == "number" and not IsSecret(n) and n > 0 then
+      return { itemId = rem.pinFood, count = n, pinned = true,
+        name = SafeItemName(rem.pinFood) or ("Item " .. rem.pinFood),
+        icon = BRM.ItemIconByID(rem.pinFood) }
+    end
+  end
+  local list = rem.eat == "drink" and BRM.GetDrinkChoices()
+    or BRM.GetPlainFoodChoices()
+  local function strength(f)
+    local r = rem.eat == "drink" and f.restoreMana or f.restoreHealth
+    if r and r > 0 then return r end
+    return (f.minLevel or 0) * 100
+  end
+  for _, conj in ipairs({ true, false }) do
+    local weakestOK, strongest = nil, nil
+    for _, f in ipairs(list) do
+      if (f.conjured and true or false) == conj then
+        local st = strength(f)
+        if not strongest or st > strength(strongest) then strongest = f end
+        if st >= missing
+           and (not weakestOK or st < strength(weakestOK)) then
+          weakestOK = f
+        end
+      end
+    end
+    local pick = weakestOK or strongest
+    if pick then
+      return { itemId = pick.itemId, name = pick.name,
+        icon = pick.icon, count = pick.count }
+    end
+  end
+  return nil
+end
+BRM.PickEatDrink = PickEatDrink
 BRM.RefreshFood = RefreshFood
 
 -- (1.2.1) True when the food list is empty AND at least one
@@ -1956,7 +2072,11 @@ end
 
 function BRM.GetFoodChoices()
   if not Engine.foodList then RefreshFood() end
-  return Engine.foodList or {}
+  local out = {}
+  for _, f in ipairs(Engine.foodList or {}) do
+    if f.tier ~= 3 then out[#out + 1] = f end
+  end
+  return out
 end
 
 -- The food a Well Fed click should eat right now: the pinned food
@@ -1986,7 +2106,8 @@ local function ResolveFood(rem)
                  icon = BRM.ItemIconByID(rem.pinFood) }
       end
     end
-    local auto = list[1]
+    local auto = nil
+    for _, f in ipairs(list) do if f.tier ~= 3 then auto = f break end end
     if auto then
       return { itemId = auto.itemId, name = auto.name,
                icon = auto.icon, count = auto.count,
@@ -1994,10 +2115,11 @@ local function ResolveFood(rem)
     end
     return nil
   end
-  local auto = list[1]
-  if auto then
-    return { itemId = auto.itemId, name = auto.name, icon = auto.icon,
-             count = auto.count }
+  for _, f in ipairs(list) do
+    if f.tier ~= 3 then
+      return { itemId = f.itemId, name = f.name, icon = f.icon,
+               count = f.count }
+    end
   end
   return nil
 end
@@ -2204,14 +2326,84 @@ local function EmergencyState(rem)
   -- the health path treats cur <= 0 as silent. (The wowlua_ls
   -- secret warnings on the comparison lines below are an
   -- analyser limitation: it cannot see through this guard.)
-  if canaccessvalue
-     and (not canaccessvalue(cur) or not canaccessvalue(max)) then
-    return nil
+  local sealed = canaccessvalue
+     and (not canaccessvalue(cur) or not canaccessvalue(max))
+  if sealed then
+    -- (1.5.0 desk4) Desk3's percent door was a DISPLAY route,
+    -- not a decision route: UnitHealthPercent/UnitPowerPercent
+    -- return SECRET whenever the resource is sealed — player
+    -- included, in AND out of combat (IMAGE Core.lua
+    -- PercentRaw desk finding; RotationMaster restricted-
+    -- clients evidence 2026-10-23; Thaxtin live 2026-12-31
+    -- desk3 still dark at ~15% health). Lua can never branch
+    -- on it. The peer-proven door is a step CURVE: the game
+    -- evaluates percent against the threshold and hands back
+    -- a secret 0/1 that SetAlpha accepts (Arsenal Forever
+    -- low-health marker; Holy Moly low-health border; Prism
+    -- bandage button; RotationMaster Platform/gates.lua
+    -- curveFor/GetGateAlphas). So a sealed emergency alert
+    -- always EXISTS while its item is carried, carrying a
+    -- gate; PaintSlot pipes the curve alpha onto the slot
+    -- and the GAME decides whether it shows. Gated slots
+    -- take no mouse (RefreshDisplay) — an alpha-0 secure
+    -- button would otherwise be an invisible click trap —
+    -- and make no sound and no Titan count (Rebuild): Lua
+    -- does not know they are showing.
+    if rem.eat then
+      if InCombatLockdown and InCombatLockdown() then
+        return nil
+      end
+      for _, a in ipairs(Engine.playerAuras or {}) do
+        if a.name == "Eating" or a.name == "Drinking"
+           or a.name == "Food" or a.name == "Drink" then
+          return nil
+        end
+      end
+      local pick = PickEatDrink(rem, 0)
+      if not pick then
+        RefreshFood()
+        pick = PickEatDrink(rem, 0)
+      end
+      if not pick then
+        return nil
+      end
+      pick = { itemId = pick.itemId, name = pick.name,
+        icon = pick.icon, count = pick.count,
+        gate = { mana = isMana,
+          threshold = rem.threshold or 30 } }
+      return "missing", pick
+    end
+    local best = Engine.emergencyCache[rem.key]
+    if not best then return nil end
+    return "missing", { itemId = best.itemId, name = best.name,
+      icon = best.icon, count = best.count,
+      gate = { mana = isMana, threshold = rem.threshold or 30 } }
   end
   if max <= 0 then return nil end
   if not isMana and cur <= 0 then return nil end
   local pct = cur / max * 100
   if pct > (rem.threshold or 30) then return nil end
+  if rem.eat then
+    -- (1.5.0) Food/Drink: out of combat only, hidden while
+    -- already eating/drinking.
+    if InCombatLockdown and InCombatLockdown() then return nil end
+    for _, a in ipairs(Engine.playerAuras or {}) do
+      if a.name == "Eating" or a.name == "Drinking"
+         or a.name == "Food" or a.name == "Drink" then
+        return nil
+      end
+    end
+    local pick = PickEatDrink(rem, max - cur)
+    if not pick then
+      -- Cold/stale food slice heal: one fresh scan, re-pick.
+      RefreshFood()
+      pick = PickEatDrink(rem, max - cur)
+    end
+    if not pick then
+      return nil
+    end
+    return "missing", pick
+  end
   local best = Engine.emergencyCache[rem.key]
   if not best then return nil end
   return "missing", best
@@ -2566,6 +2758,9 @@ local function Rebuild()
             alert.itemId = emergencyInfo.itemId
             alert.itemName = emergencyInfo.name
             alert.count = emergencyInfo.count
+            -- (1.5.0 desk4) Sealed-resource gate: PaintSlot
+            -- lets the game show/hide this slot by curve alpha.
+            alert.gate = emergencyInfo.gate
             alert.icon = emergencyInfo.icon or alert.icon
             if not InCombatLockdown() then
               Engine.armedItem[rem.key] = emergencyInfo.itemId
@@ -2623,6 +2818,14 @@ local function Rebuild()
               alert.foodItemId = food.itemId
               alert.foodName = food.name
               alert.foodCount = food.count
+              -- (1.5.0) The slot wears the armed food's own
+              -- icon, same armed-item shape as the Food/Drink
+              -- emergency slots (alert.icon override above);
+              -- the generic cheese (iconSpell 19708) only
+              -- shows when no food is carried (Thaxtin,
+              -- 2026-12-31).
+              alert.icon = food.icon
+                or BRM.ItemIconByID(food.itemId) or alert.icon
               alert.foodPinMissing = food.pinMissing or nil
               if not InCombatLockdown() then
                 Engine.armedItem.wellfed = food.itemId
@@ -2717,7 +2920,9 @@ local function Rebuild()
           -- is a flap, not news. A genuine new alert (absent
           -- 5s+, or never shown) still sounds; the display
           -- itself is unchanged either way.
-          if not inTest then
+          if not inTest and not alert.gate then
+            -- Gated alerts never sound: Lua cannot know the
+            -- game is showing them (desk4).
             local lastShown = Engine.lastActiveAt[rem.key]
             if not Engine.wasActive[rem.key] and GlobalDB().sound
                and (not lastShown or now - lastShown >= 5) then
@@ -2730,7 +2935,17 @@ local function Rebuild()
     end
   end
   if not inTest then Engine.wasActive = activeNow end
-  Engine.alerts = alerts
+  -- Gated alerts sort last: RefreshDisplay grows them
+  -- perpendicular off the bar's end (L-shape, desk7), so
+  -- while the game hides them (alpha 0) the main run has
+  -- no gap at all.
+  local ordered, gated = {}, {}
+  for _, a in ipairs(alerts) do
+    if a.gate then gated[#gated + 1] = a
+    else ordered[#ordered + 1] = a end
+  end
+  for _, a in ipairs(gated) do ordered[#ordered + 1] = a end
+  Engine.alerts = ordered
   BRM.RefreshDisplay()
   -- The options panel's per-row status words read Engine.alerts;
   -- let it repaint when it is open (Fault 6).
@@ -2976,6 +3191,13 @@ local function MakeDisplay()
   if display then return display end
   local gdb = GlobalDB()
   display = CreateFrame("Frame", "IdealReminderSystemDisplay", UIParent)
+  -- (1.5.0 desk9, Thaxtin live) HIGH strata: in list layout the
+  -- health arm row sits under the list foot, which on his rig
+  -- lands over the action bars — at default MEDIUM the row was
+  -- buried behind them and read as "health not showing".
+  -- Copied: IMOB Bar.lua barFrame:SetFrameStrata("HIGH")
+  -- (SOP section 28 layering).
+  if display.SetFrameStrata then display:SetFrameStrata("HIGH") end
   display:SetSize(ICON_SIZE * 4, ICON_SIZE + 16)
   display:SetScale(gdb.scale or 1)
   if gdb.point then
@@ -3468,9 +3690,63 @@ local function SetSlotFrame(slot, r, g, b)
   end
 end
 
+-- (1.5.0 desk4) Step curves for sealed-resource gates, cached
+-- per threshold: alpha 1 at/below the threshold percent, 0
+-- above. Construction copied from RotationMaster
+-- Platform/gates.lua curveFor (LESSTHAN shape: points
+-- (0,1), (at,0), (1,0)); Arsenal Forever / Holy Moly / Prism
+-- prove the same UnitHealthPercent-curve-into-SetAlpha door
+-- live on Forever. The curve output stays secret; Lua never
+-- reads it back (a widget getter turns secret after a secret
+-- SetAlpha — FlareUI issue 328).
+local gateCurves = {}
+local function GateCurve(threshold)
+  local key = tostring(threshold)
+  if gateCurves[key] ~= nil then return gateCurves[key] or nil end
+  local curve
+  if C_CurveUtil and C_CurveUtil.CreateCurve
+     and Enum and Enum.LuaCurveType then
+    local ok, made = pcall(function()
+      local c = C_CurveUtil.CreateCurve()
+      c:SetType(Enum.LuaCurveType.Step)
+      local at = math.max(0.01, math.min(0.99, threshold / 100))
+      c:AddPoint(0, 1)
+      c:AddPoint(at, 0)
+      c:AddPoint(1, 0)
+      return c
+    end)
+    if ok then curve = made end
+  end
+  gateCurves[key] = curve or false
+  return curve
+end
+
 local function PaintSlot(slot, alert)
   -- Visuals only: safe to call during combat lockdown.
   slot.alert = alert
+  -- Gate alpha first: a gated slot's visibility is the game's
+  -- call; every other slot resets to plain alpha 1 (slots are
+  -- reused, and a secret alpha would otherwise linger).
+  if alert.gate then
+    local curve = GateCurve(alert.gate.threshold)
+    local pctFn = alert.gate.mana and UnitPowerPercent
+      or UnitHealthPercent
+    local alpha
+    if curve and pctFn then
+      local ok, r
+      if alert.gate.mana then
+        ok, r = pcall(pctFn, "player", MANA_POWER_TYPE, false, curve)
+      else
+        ok, r = pcall(pctFn, "player", false, curve)
+      end
+      if ok then alpha = r end
+    end
+    -- No curve door on this client: show the slot plainly
+    -- rather than never (fail visible, desk4).
+    slot:SetAlpha(alpha ~= nil and alpha or 1)
+  else
+    slot:SetAlpha(1)
+  end
   slot.tex:SetTexture(alert.icon)
   if alert.state == "missing" or alert.state == "low" then
     -- (1.6.0) An alert carrying a bag count (the emergency
@@ -3618,7 +3894,35 @@ function BRM.RefreshDisplay()
   local db = GlobalDB()
   local size = db.iconSize or ICON_SIZE
   local gap = db.spacing or 4
+  local stride = size + gap
   local vertical = db.layout == "list"
+  -- L-shape (1.5.0 desk7, Thaxtin): gated emergency icons grow
+  -- PERPENDICULAR off the main bar instead of parking in its
+  -- row/column — horizontal bar: a column rises from the bar's
+  -- end; vertical list: a row runs sideways from the list's
+  -- foot. One frame, one drag: the emergency arm is part of
+  -- the bar the player already watches, so it pops in dire
+  -- straits without a second bar to keep track of. Hidden
+  -- gated slots (game alpha 0) leave no gap in the main run.
+  local shown = math.min(#alerts, MAX_SLOTS)
+  local mainCount, gatedCount = 0, 0
+  local healthCount, manaCount = 0, 0
+  for i = 1, shown do
+    if alerts[i].gate then
+      gatedCount = gatedCount + 1
+      if alerts[i].gate.mana then manaCount = manaCount + 1
+      else healthCount = healthCount + 1 end
+    else mainCount = mainCount + 1 end
+  end
+  -- (1.5.0 desk8, Thaxtin live) One shared arm left visible
+  -- health icons separated by INVISIBLE mana slots (secret
+  -- alpha hides them; Lua cannot compact what it cannot
+  -- see) — icons floated far up the column with a big gap.
+  -- Split arms by resource: health column off the bar's
+  -- right end, mana column off its left end, each group
+  -- tight against the row whichever group the game shows.
+  local armHeight = math.max(healthCount, manaCount)
+  local mainIdx, healthIdx, manaIdx = 0, 0, 0
   for i, slot in ipairs(slots) do
     local alert = alerts[i]
     if alert then
@@ -3629,12 +3933,42 @@ function BRM.RefreshDisplay()
       -- icons (plus optional names) only — no grip strip; every
       -- slot and the frame itself take the right-button drag
       -- (1.4.4), so the whole bar is the drag surface.
-      if vertical then
+      if alert.gate then
+        if vertical then
+          -- (desk11, Thaxtin) Same shape as horizontal: first
+          -- emergency icon immediately BESIDE the end icon,
+          -- growing away — mana row right of the list head at
+          -- head height, health row right of the foot at foot
+          -- height. Not under/over the column, no gap column.
+          if alert.gate.mana then
+            manaIdx = manaIdx + 1
+            slot:SetPoint("TOPLEFT", frame, "TOPLEFT",
+              manaIdx * stride, 0)
+          else
+            healthIdx = healthIdx + 1
+            slot:SetPoint("TOPLEFT", frame, "TOPLEFT",
+              healthIdx * stride,
+              -math.max(mainCount - 1,
+                manaCount > 0 and 1 or 0) * stride)
+          end
+        elseif alert.gate.mana then
+          manaIdx = manaIdx + 1
+          slot:SetPoint("TOPLEFT", frame, "TOPLEFT", 0,
+            -(armHeight - manaIdx) * stride)
+        else
+          healthIdx = healthIdx + 1
+          slot:SetPoint("TOPLEFT", frame, "TOPLEFT",
+            math.max(mainCount - 1, 0) * stride,
+            -(armHeight - healthIdx) * stride)
+        end
+      elseif vertical then
+        mainIdx = mainIdx + 1
         slot:SetPoint("TOPLEFT", frame, "TOPLEFT", 0,
-          -(i - 1) * (size + gap))
+          -(mainIdx - 1) * stride)
       else
+        mainIdx = mainIdx + 1
         slot:SetPoint("TOPLEFT", frame, "TOPLEFT",
-          (i - 1) * (size + gap), 0)
+          (mainIdx - 1) * stride, -armHeight * stride)
       end
       slot.label:ClearAllPoints()
       if vertical then
@@ -3654,7 +3988,16 @@ function BRM.RefreshDisplay()
         slot.label:SetJustifyH("CENTER")
       end
       PaintSlot(slot, alert)
+      -- Gated arm is icon-only: a name label would spill onto
+      -- the next emergency slot in the perpendicular run.
+      if alert.gate then slot.label:Hide() end
       slot:Show()
+      -- Gated slots take no mouse: at alpha 0 a secure button
+      -- is an invisible click trap that would use the item
+      -- blind (desk4). Visible gated icon = reminder only.
+      if slot.EnableMouse then
+        slot:EnableMouse(not alert.gate)
+      end
       ConfigureCast(slot, alert)
       -- (1.6.39) The pairing the combat repaint must honour:
       -- this slot shows and clicks for THIS reminder until
@@ -3666,11 +4009,15 @@ function BRM.RefreshDisplay()
       slot:Hide()
     end
   end
-  local n = math.min(#alerts, MAX_SLOTS)
   if vertical then
-    frame:SetSize(size + 162, n * (size + gap) + 8)
+    frame:SetSize(math.max(size + 162,
+        (math.max(healthCount, manaCount) + 1) * stride),
+      math.max(mainCount,
+        (healthCount > 0 and 1 or 0)
+        + (manaCount > 0 and 1 or 0)) * stride + 8)
   else
-    frame:SetSize(n * (size + gap), size + 16)
+    frame:SetSize(math.max(mainCount, 1) * stride,
+      armHeight * stride + size + 16)
   end
 end
 
